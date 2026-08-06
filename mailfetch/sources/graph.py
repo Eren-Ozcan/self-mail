@@ -186,6 +186,35 @@ class GraphSource(Source):
         )
         return messages
 
+    def refresh_flags(self, days: int) -> int:
+        token = self._access_token()
+        headers = {"Authorization": f"Bearer {token}"}
+        since = (
+            datetime.now(timezone.utc).replace(microsecond=0) - timedelta(days=days)
+        ).isoformat().replace("+00:00", "Z")
+        params = {
+            "$filter": f"receivedDateTime ge {since}",
+            "$select": "id,isRead",
+            "$top": PAGE_SIZE,
+        }
+        url = f"{GRAPH_ROOT}/me/mailFolders/{self.account.folder}/messages"
+
+        seen: dict[str, bool] = {}
+        while url:
+            r = requests.get(url, headers=headers, params=params, timeout=30)
+            params = None
+            if r.status_code != 200:
+                raise SourceError(
+                    f"Graph flag tazeleme başarısız ({r.status_code}): {r.text[:200]}"
+                )
+            payload = r.json()
+            for item in payload.get("value", []):
+                seen[item["id"]] = bool(item.get("isRead"))
+            url = payload.get("@odata.nextLink")
+
+        result = self.store.reconcile(self.name, days, seen)
+        return result["updated"] + result["deleted"]
+
     def _to_message(self, item: dict) -> Message:
         frm = item.get("from", {}).get("emailAddress", {}) or {}
         to = ", ".join(

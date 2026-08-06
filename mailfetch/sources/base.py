@@ -46,6 +46,13 @@ class Source:
         """Etkileşimli yetkilendirme gerektiren kaynaklar için. Varsayılan: gereksiz."""
         return "bu hesap tipi ayrı yetkilendirme istemiyor"
 
+    def refresh_flags(self, days: int) -> int:
+        """Refreshes is_read for messages received in the last `days` days and
+        tombstones any locally-stored message in that window no longer present
+        server-side. Lightweight — no message bodies are downloaded. Returns the
+        number of local rows affected (flag updates + tombstones)."""
+        raise NotImplementedError
+
 
 # --- ortak metin yardımcıları ------------------------------------------
 

@@ -81,6 +81,7 @@ def cmd_fetch(args: argparse.Namespace) -> int:
         limit=args.limit,
         since_days=args.since_days,
         reset=args.reset,
+        refresh=not args.no_refresh,
         db_path=DEFAULT_DB,
         max_workers=min(len(accounts), 6),
     )
@@ -168,6 +169,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_fetch.add_argument("--limit", type=int, default=None, help="Hesap başına en fazla N mesaj")
     p_fetch.add_argument("--since-days", type=int, default=None, help="Sadece son N gün (ilk taramada)")
     p_fetch.add_argument("--reset", action="store_true", help="Artımlı durumu sıfırla, baştan tara")
+    p_fetch.add_argument(
+        "--no-refresh",
+        action="store_true",
+        help="Okundu/okunmadı + silinme tazeleme geçişini atla (varsayılan: son 14 günü tazeler)",
+    )
     p_fetch.set_defaults(func=cmd_fetch)
 
     p_list = sub.add_parser("list", help="Yerel veritabanındaki mesajları listeler")

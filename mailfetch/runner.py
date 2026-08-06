@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 
@@ -9,6 +10,8 @@ from .config import Account, ConfigError, DEFAULT_DB
 from .sources import Source, build_source
 from .sources.base import SourceError
 from .store import Store
+
+DEFAULT_REFRESH_DAYS = 14
 
 
 @dataclass
@@ -26,6 +29,8 @@ def fetch_all(
     limit: int | None = None,
     since_days: int | None = None,
     reset: bool = False,
+    refresh: bool = True,
+    refresh_days: int = DEFAULT_REFRESH_DAYS,
     db_path=DEFAULT_DB,
     max_workers: int = 5,
 ) -> list[FetchResult]:
@@ -37,13 +42,23 @@ def fetch_all(
             source: Source = build_source(account, store)
             msgs = source.fetch(limit=limit, since_days=since_days, reset=reset)
             new_count = store.save(msgs)
-            return FetchResult(account.name, True, new_count, len(msgs))
         except (SourceError, ConfigError) as exc:
+            store.close()
             return FetchResult(account.name, False, error=str(exc))
         except Exception as exc:  # beklenmeyen hatalar da hesabı düşürmesin
-            return FetchResult(account.name, False, error=f"beklenmeyen hata: {exc}")
-        finally:
             store.close()
+            return FetchResult(account.name, False, error=f"beklenmeyen hata: {exc}")
+
+        # Flag/tombstone refresh is best-effort: a failure here shouldn't mask an
+        # otherwise-successful fetch, just get logged as a warning.
+        if refresh:
+            try:
+                source.refresh_flags(refresh_days)
+            except Exception as exc:
+                print(f"[UYARI] {account.name}: flag tazeleme başarısız: {exc}", file=sys.stderr)
+
+        store.close()
+        return FetchResult(account.name, True, new_count, len(msgs))
 
     results: list[FetchResult] = []
     with ThreadPoolExecutor(max_workers=max_workers) as pool:

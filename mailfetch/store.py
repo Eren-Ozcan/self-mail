@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterable
 
@@ -146,6 +146,46 @@ class Store:
                 new_count += 1
         self.conn.commit()
         return new_count
+
+    def reconcile(self, account: str, days: int, seen: dict[str, bool]) -> dict[str, int]:
+        """Reconciles local state against a server-side snapshot of the last `days`
+        days for one account. `seen` maps source_uid -> is_read for every message
+        the server currently reports in that window (from a lightweight flags-only
+        fetch — no bodies). Any local, non-deleted message in the same window whose
+        source_uid is absent from `seen` is tombstoned (deleted_at set); everything
+        present gets its is_read flag refreshed. Returns {"updated": N, "deleted": N}."""
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        cur = self.conn.cursor()
+
+        updated = 0
+        for source_uid, is_read in seen.items():
+            cur.execute(
+                "UPDATE messages SET is_read = ? "
+                "WHERE account = ? AND source_uid = ? AND deleted_at IS NULL",
+                (int(is_read), account, source_uid),
+            )
+            updated += cur.rowcount
+
+        local_uids = {
+            row["source_uid"]
+            for row in cur.execute(
+                "SELECT source_uid FROM messages "
+                "WHERE account = ? AND date_utc >= ? AND deleted_at IS NULL",
+                (account, cutoff),
+            )
+        }
+        deleted = 0
+        for source_uid in local_uids - seen.keys():
+            cur.execute(
+                "UPDATE messages SET deleted_at = ? "
+                "WHERE account = ? AND source_uid = ? AND deleted_at IS NULL",
+                (now, account, source_uid),
+            )
+            deleted += cur.rowcount
+
+        self.conn.commit()
+        return {"updated": updated, "deleted": deleted}
 
     def delete_account(self, account: str) -> int:
         cur = self.conn.execute("DELETE FROM messages WHERE account = ?", (account,))

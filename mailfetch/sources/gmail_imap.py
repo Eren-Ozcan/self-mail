@@ -146,6 +146,38 @@ class GmailIMAPSource(Source):
         finally:
             self._logout(conn)
 
+    def refresh_flags(self, days: int) -> int:
+        conn = self._connect()
+        try:
+            typ, data = conn.select(_quote(self.account.folder), readonly=True)
+            if typ != "OK":
+                raise SourceError(f"Klasör açılamadı: '{self.account.folder}'")
+            typ, data = conn.uid("search", None, "SINCE", _imap_date(days))
+            if typ != "OK":
+                raise SourceError(f"IMAP arama başarısız: {data}")
+            uids = data[0].split() if data and data[0] else []
+
+            seen: dict[str, bool] = {}
+            for i in range(0, len(uids), BATCH):
+                chunk = b",".join(uids[i : i + BATCH]).decode()
+                typ, fdata = conn.uid("fetch", chunk, "(FLAGS)")
+                if typ != "OK":
+                    raise SourceError(f"IMAP fetch başarısız: {fdata}")
+                for line in fdata:
+                    if not isinstance(line, bytes):
+                        continue
+                    uid_m = _UID_RE.search(line)
+                    if not uid_m:
+                        continue
+                    flags_m = _FLAGS_RE.search(line)
+                    flags = flags_m.group(1).decode() if flags_m else ""
+                    seen[uid_m.group(1).decode()] = "\\Seen" in flags
+
+            result = self.store.reconcile(self.name, days, seen)
+            return result["updated"] + result["deleted"]
+        finally:
+            self._logout(conn)
+
     @staticmethod
     def _uidvalidity(conn: imaplib.IMAP4_SSL) -> str:
         typ, data = conn.response("UIDVALIDITY")

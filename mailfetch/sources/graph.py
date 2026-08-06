@@ -164,7 +164,8 @@ class GraphSource(Source):
 
             payload = r.json()
             for item in payload.get("value", []):
-                messages.append(self._to_message(item))
+                msg = self._to_message(item)
+                messages.append(msg)
                 msg_dt = _parse_dt(msg.date_utc)
                 if msg_dt and (newest_seen_dt is None or msg_dt > newest_seen_dt):
                     newest_seen_dt = msg_dt

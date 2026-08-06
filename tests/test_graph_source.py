@@ -1,0 +1,77 @@
+"""Tests for GraphSource.fetch() — a plain requests mock, no real HTTP. Exists
+mainly to catch the class of bug that shipped in the same change as item 3
+(converting _to_message to an instance method left a stray reference to the
+old local variable name, breaking every real fetch with a NameError that no
+test caught until a live `mailfetch fetch` run surfaced it)."""
+from __future__ import annotations
+
+import pytest
+
+from mailfetch.config import Account
+from mailfetch.sources.graph import GraphSource
+from mailfetch.store import Store
+
+
+class FakeResponse:
+    def __init__(self, status_code: int, payload: dict):
+        self.status_code = status_code
+        self._payload = payload
+        self.text = str(payload)
+
+    def json(self):
+        return self._payload
+
+
+def _item(item_id: str, subject: str, received: str, is_read: bool = False) -> dict:
+    return {
+        "id": item_id,
+        "internetMessageId": f"<{item_id}@example.com>",
+        "subject": subject,
+        "from": {"emailAddress": {"name": "Sender", "address": "sender@example.com"}},
+        "toRecipients": [],
+        "receivedDateTime": received,
+        "bodyPreview": "body",
+        "isRead": is_read,
+        "hasAttachments": False,
+    }
+
+
+@pytest.fixture
+def account() -> Account:
+    return Account(
+        name="test", type="graph", email="t@example.com", folder="inbox",
+        raw={"client_id": "x"},
+    )
+
+
+def _source(account, store, monkeypatch, token: str = "tok") -> GraphSource:
+    source = GraphSource(account, store)
+    monkeypatch.setattr(source, "_access_token", lambda: token)
+    return source
+
+
+def test_fetch_returns_messages_tagged_with_account_and_folder(tmp_path, account, monkeypatch):
+    """Regression test for the NameError that shipped when _to_message became
+    an instance method: fetch() must not crash, and every returned message
+    must carry the right account name and folder."""
+    payload = {
+        "value": [
+            _item("1", "first", "2026-08-06T09:00:00Z"),
+            _item("2", "second", "2026-08-06T10:00:00.1234567Z"),
+        ]
+    }
+
+    def fake_get(url, headers=None, params=None, timeout=None):
+        return FakeResponse(200, payload)
+
+    store = Store(tmp_path / "mail.db")
+    source = _source(account, store, monkeypatch)
+    monkeypatch.setattr("mailfetch.sources.graph.requests.get", fake_get)
+
+    messages = source.fetch()
+
+    assert len(messages) == 2
+    assert {m.account for m in messages} == {"test"}
+    assert {m.folder for m in messages} == {"inbox"}
+    assert store.get_state("test", "last_datetime") == "2026-08-06T10:00:00.1234567+00:00"
+    store.close()

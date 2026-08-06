@@ -14,13 +14,26 @@ Kullanım:
 from __future__ import annotations
 
 import argparse
+import logging
 import sys
 
-from .config import Account, ConfigError, DEFAULT_DB, select_accounts
+from .config import Account, ConfigError, DEFAULT_DB, LOG_FILE, select_accounts
 from .runner import fetch_all
 from .sources import build_source
 from .sources.base import SourceError
 from .store import Store
+
+
+def _fetch_logger() -> logging.Logger:
+    """File logger for `fetch` runs — independent of shell output redirection,
+    so a scheduled/cron run's results are queryable even if stdout was dropped."""
+    logger = logging.getLogger("mailfetch.fetch")
+    if not logger.handlers:
+        logger.setLevel(logging.INFO)
+        handler = logging.FileHandler(LOG_FILE, encoding="utf-8")
+        handler.setFormatter(logging.Formatter("%(asctime)s %(message)s", datefmt="%Y-%m-%d %H:%M:%S"))
+        logger.addHandler(handler)
+    return logger
 
 
 def _print_err(msg: str) -> None:
@@ -86,16 +99,21 @@ def cmd_fetch(args: argparse.Namespace) -> int:
         max_workers=min(len(accounts), 6),
     )
 
+    logger = _fetch_logger()
     ok_all = True
     total_new = 0
     for r in results:
         if r.ok:
             total_new += r.new_count
-            print(f"[OK]   {r.account:<12} {r.new_count} yeni / {r.total_count} çekildi")
+            line = f"[OK]   {r.account:<12} {r.new_count} yeni / {r.total_count} çekildi"
         else:
             ok_all = False
-            print(f"[FAIL] {r.account:<12} {r.error}")
-    print(f"\nToplam yeni mesaj: {total_new}")
+            line = f"[FAIL] {r.account:<12} {r.error}"
+        print(line)
+        logger.info(line)
+    summary = f"Toplam yeni mesaj: {total_new}"
+    print(f"\n{summary}")
+    logger.info(summary)
     return 0 if ok_all else 1
 
 

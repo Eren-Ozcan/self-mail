@@ -8,11 +8,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parent.parent
+_home_override = os.environ.get("MAILFETCH_HOME")
+ROOT = Path(_home_override).expanduser().resolve() if _home_override else Path(__file__).resolve().parent.parent
 ACCOUNTS_FILE = ROOT / "accounts.json"
 ENV_FILE = ROOT / ".env"
 TOKEN_DIR = ROOT / ".tokens"
 DEFAULT_DB = ROOT / "mail.db"
+LOG_FILE = ROOT / "fetch.log"
 
 
 class ConfigError(Exception):

@@ -1,4 +1,4 @@
-# mail-fetcher
+# self-mail
 
 5 Gmail + 1 Hotmail hesabını tek yerel SQLite veritabanına çeken CLI araç. Gmail
 IMAP + uygulama şifresiyle, Hotmail Microsoft Graph API + OAuth (device-code)
@@ -23,7 +23,7 @@ Her hesap için ayrı ayrı:
 
 1. https://myaccount.google.com/security → **2 Adımlı Doğrulama**'yı aç (kapalıysa
    uygulama şifresi seçeneği görünmez).
-2. https://myaccount.google.com/apppasswords → bir isim yaz (örn. "mail-fetcher"),
+2. https://myaccount.google.com/apppasswords → bir isim yaz (örn. "self-mail"),
    **Oluştur**'a bas → 16 haneli şifreyi kopyala.
 3. `.env` dosyasında ilgili satıra yapıştır, örn:
    ```
@@ -38,7 +38,7 @@ Gör** → **İleri Yönlendirme ve POP/IMAP** sekmesi → IMAP Erişimi: Etkin.
 
 1. https://portal.azure.com → **Microsoft Entra ID** → **App registrations** →
    **New registration**
-   - Name: `mail-fetcher` (istediğin ad)
+   - Name: `self-mail` (istediğin ad)
    - Supported account types: **Personal Microsoft accounts only**
    - Redirect URI: boş bırakabilirsin (device-code flow kullanıyoruz)
 2. Kayıt oluşunca üstteki **Application (client) ID**'yi kopyala →
@@ -75,8 +75,8 @@ görürsün.
 # tüm hesapları artımlı çek (ilk seferde hepsini, sonra sadece yeni gelenleri)
 .\.venv\Scripts\python -m mailfetch fetch
 
-# ilk taramayı sınırla (örn. son 30 gün, hesap başına en fazla 200 mesaj)
-.\.venv\Scripts\python -m mailfetch fetch --since-days 30 --limit 200
+# ilk taramayı sınırla (henüz hiç artımlı durum yoksa çalışır — bkz. aşağıdaki not)
+.\.venv\Scripts\python -m mailfetch fetch --since-days 30
 
 # tek hesabı baştan tara
 .\.venv\Scripts\python -m mailfetch fetch --account hotmail --reset
@@ -84,7 +84,21 @@ görürsün.
 
 Veriler `mail.db` (SQLite, gitignore'da) içine yazılır. Tekrar `fetch`
 çalıştırdığında her hesap kaldığı yerden devam eder (Gmail: UID, Hotmail:
-son alınan tarih) — aynı mesajı iki kez indirmez.
+son alınan tarih) — aynı mesajı iki kez indirmez. Her `fetch` sonunda ayrıca
+son 14 günün okundu/okunmadı durumu ve o pencerede sunucudan silinmiş/taşınmış
+mailler otomatik tazelenir (`--no-refresh` ile kapatılabilir).
+
+**`--limit`'in anlamı:** "bu çalıştırmada en fazla N mesaj işle" demektir,
+"en yeni N'i getir" değil. Bekleyen mesaj sayısı `limit`'i aşarsa kalanı
+**sonraki** `fetch` çalıştırması devralır — art arda birkaç kez çalıştırmak
+gerekebilir. Bunu önceki bir tasarımda tam tersi yapıyordu (en yeni N'i alıp
+`last_uid`'i en tepeye zıplatıyordu) ve aradaki mesajları kalıcı olarak
+atlıyordu; o yüzden `--limit` özellikle büyük bir ilk taramada dikkatli
+kullanılmalı.
+
+**`--since-days` sadece hiç artımlı durum yokken çalışır** (yeni bir hesap,
+ya da `--reset` sonrası). Artımlı durum varken verilirse yok sayılır ve
+`[UYARI]` basılır — o durumda `--reset` kullan.
 
 ## 4) Sorgula
 
@@ -92,31 +106,55 @@ son alınan tarih) — aynı mesajı iki kez indirmez.
 .\.venv\Scripts\python -m mailfetch stats                       # hesap başına özet
 .\.venv\Scripts\python -m mailfetch list --unread --limit 20    # okunmamışlar
 .\.venv\Scripts\python -m mailfetch list --account creative
+.\.venv\Scripts\python -m mailfetch list --from "google" --subject "güvenlik"
 .\.venv\Scripts\python -m mailfetch search "invoice"             # konu/gövde/gönderende ara
+.\.venv\Scripts\python -m mailfetch stats --json                # boru hattına vermek için
 ```
+
+Sunucudan silinmiş/taşınmış mailler varsayılan olarak gizlenir (tombstone —
+hiçbir zaman sert silinmez); `list`/`search`'e `--include-deleted` ekleyerek
+görebilirsin. Bir hesabın tüm yerel geçmişini kalıcı olarak silmek için
+(geri alınamaz): `mailfetch purge <hesap-adı>`.
 
 `mail.db` düz SQLite — DB Browser for SQLite gibi bir araçla da açıp
 sorgulayabilirsin.
+
+## Ortam değişkenleri
+
+- `MAILFETCH_HOME` — `accounts.json`/`.env`/`.tokens/`/`mail.db`/`fetch.log`
+  dosyalarının arandığı klasörü değiştirir. Tanımlanmazsa repo kökü kullanılır
+  (mevcut davranış, kırıcı değişiklik yok).
+
+## Geliştirme
+
+```powershell
+.\.venv\Scripts\pip install -e ".[dev]"
+.\.venv\Scripts\python -m pytest
+```
 
 ## Yapı
 
 ```
 mailfetch/
-  config.py        # accounts.json + .env okuma, secret çözümleme
+  config.py        # accounts.json + .env okuma, secret çözümleme, MAILFETCH_HOME
   models.py         # kaynaktan bağımsız Message modeli
-  store.py           # SQLite: mesajlar + hesap başına senkron durumu (UID/tarih)
+  store.py           # SQLite: mesajlar, migration, senkron durumu, reconcile()
   runner.py          # hesapları paralel çeken thread havuzu
   sources/
     base.py           # Source arayüzü + ortak metin yardımcıları
     gmail_imap.py      # Gmail — IMAP + uygulama şifresi, UID tabanlı artımlı çekim
+    outlook_imap.py    # Outlook/Hotmail IMAP denemesi (Microsoft artık kapattı, çalışmıyor)
     graph.py            # Hotmail — Microsoft Graph, OAuth device-code + token cache
-  __main__.py         # CLI (check / auth / fetch / list / search / stats)
+  __main__.py         # CLI (check / auth / fetch / list / search / stats / purge)
+tests/                # pytest — ağ çağrısı yok, IMAP sahtelenmiş
+pyproject.toml       # paket tanımı + `mailfetch` konsol komutu
 accounts.json       # gerçek hesap listesi (gitignore'da)
 accounts.example.json  # şablon
 .env                 # gerçek gizli değerler (gitignore'da)
 .env.example          # şablon
 .tokens/             # Graph OAuth token cache'i (gitignore'da)
 mail.db               # SQLite veritabanı (gitignore'da)
+fetch.log             # her fetch çalıştırmasının hesap başına sonucu (gitignore'da)
 ```
 
 ## Gmail API'ye ne zaman geçilir

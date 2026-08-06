@@ -1,0 +1,166 @@
+"""SQLite deposu: mesajlar + hesap başına senkron durumu."""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Iterable
+
+from .models import Message
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS messages (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    account       TEXT NOT NULL,
+    message_id    TEXT NOT NULL,
+    source_uid    TEXT,
+    date_utc      TEXT,
+    from_name     TEXT,
+    from_addr     TEXT,
+    to_addrs      TEXT,
+    subject       TEXT,
+    snippet       TEXT,
+    has_attachments INTEGER DEFAULT 0,
+    is_read       INTEGER DEFAULT 0,
+    folder        TEXT,
+    labels        TEXT,
+    fetched_at    TEXT NOT NULL,
+    UNIQUE(account, message_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_messages_date    ON messages(date_utc DESC);
+CREATE INDEX IF NOT EXISTS idx_messages_account ON messages(account, date_utc DESC);
+CREATE INDEX IF NOT EXISTS idx_messages_from    ON messages(from_addr);
+
+CREATE TABLE IF NOT EXISTS sync_state (
+    account TEXT NOT NULL,
+    key     TEXT NOT NULL,
+    value   TEXT,
+    PRIMARY KEY (account, key)
+);
+"""
+
+
+class Store:
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.conn = sqlite3.connect(str(self.path), check_same_thread=False)
+        self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA journal_mode=WAL")
+        self.conn.executescript(SCHEMA)
+        self.conn.commit()
+
+    def close(self) -> None:
+        self.conn.close()
+
+    def __enter__(self) -> "Store":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+    # --- senkron durumu ------------------------------------------------
+
+    def get_state(self, account: str, key: str, default: str | None = None) -> str | None:
+        row = self.conn.execute(
+            "SELECT value FROM sync_state WHERE account = ? AND key = ?", (account, key)
+        ).fetchone()
+        return row["value"] if row else default
+
+    def set_state(self, account: str, key: str, value: str | None) -> None:
+        self.conn.execute(
+            "INSERT INTO sync_state (account, key, value) VALUES (?, ?, ?) "
+            "ON CONFLICT(account, key) DO UPDATE SET value = excluded.value",
+            (account, key, value),
+        )
+        self.conn.commit()
+
+    def clear_state(self, account: str) -> None:
+        self.conn.execute("DELETE FROM sync_state WHERE account = ?", (account,))
+        self.conn.commit()
+
+    # --- mesajlar ------------------------------------------------------
+
+    def save(self, messages: Iterable[Message]) -> int:
+        """Mesajları yazar; (account, message_id) zaten varsa günceller.
+        Dönen değer: yeni eklenen (daha önce görülmemiş) mesaj sayısı."""
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        new_count = 0
+        cur = self.conn.cursor()
+        for msg in messages:
+            exists = cur.execute(
+                "SELECT 1 FROM messages WHERE account = ? AND message_id = ?",
+                (msg.account, msg.message_id),
+            ).fetchone()
+            cur.execute(
+                """
+                INSERT INTO messages (
+                    account, message_id, source_uid, date_utc, from_name, from_addr,
+                    to_addrs, subject, snippet, has_attachments, is_read, folder,
+                    labels, fetched_at
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(account, message_id) DO UPDATE SET
+                    source_uid = excluded.source_uid,
+                    is_read    = excluded.is_read,
+                    labels     = excluded.labels,
+                    folder     = excluded.folder
+                """,
+                msg.as_row() + (now,),
+            )
+            if not exists:
+                new_count += 1
+        self.conn.commit()
+        return new_count
+
+    def delete_account(self, account: str) -> int:
+        cur = self.conn.execute("DELETE FROM messages WHERE account = ?", (account,))
+        self.conn.commit()
+        return cur.rowcount
+
+    def query(
+        self,
+        *,
+        accounts: list[str] | None = None,
+        sender: str | None = None,
+        subject: str | None = None,
+        text: str | None = None,
+        unread_only: bool = False,
+        since: str | None = None,
+        limit: int = 50,
+    ) -> list[sqlite3.Row]:
+        sql = ["SELECT * FROM messages WHERE 1=1"]
+        params: list = []
+        if accounts:
+            sql.append(f"AND account IN ({','.join('?' * len(accounts))})")
+            params.extend(accounts)
+        if sender:
+            sql.append("AND (from_addr LIKE ? OR from_name LIKE ?)")
+            params.extend([f"%{sender}%", f"%{sender}%"])
+        if subject:
+            sql.append("AND subject LIKE ?")
+            params.append(f"%{subject}%")
+        if text:
+            sql.append("AND (subject LIKE ? OR snippet LIKE ? OR from_addr LIKE ?)")
+            params.extend([f"%{text}%"] * 3)
+        if unread_only:
+            sql.append("AND is_read = 0")
+        if since:
+            sql.append("AND date_utc >= ?")
+            params.append(since)
+        sql.append("ORDER BY date_utc DESC LIMIT ?")
+        params.append(limit)
+        return self.conn.execute(" ".join(sql), params).fetchall()
+
+    def stats(self) -> list[sqlite3.Row]:
+        return self.conn.execute(
+            """
+            SELECT account,
+                   COUNT(*)                        AS total,
+                   SUM(CASE WHEN is_read = 0 THEN 1 ELSE 0 END) AS unread,
+                   MIN(date_utc)                   AS oldest,
+                   MAX(date_utc)                   AS newest
+            FROM messages GROUP BY account ORDER BY account
+            """
+        ).fetchall()

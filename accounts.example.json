@@ -1,0 +1,50 @@
+{
+  "_comment": "Bu dosyayı 'accounts.json' olarak kopyala ve doldur. accounts.json gitignore'da.",
+  "_password_note": "Şifre alanına düz metin yazabilirsin ama önerilen: 'env:DEGISKEN_ADI' → .env dosyasından okunur.",
+
+  "accounts": [
+    {
+      "name": "personal",
+      "type": "gmail_imap",
+      "email": "birinci@gmail.com",
+      "password": "env:GMAIL_PERSONAL_APP_PASSWORD",
+      "folder": "INBOX"
+    },
+    {
+      "name": "work",
+      "type": "gmail_imap",
+      "email": "ikinci@gmail.com",
+      "password": "env:GMAIL_WORK_APP_PASSWORD",
+      "folder": "INBOX"
+    },
+    {
+      "name": "creative",
+      "type": "gmail_imap",
+      "email": "your-creative@gmail.com",
+      "password": "env:GMAIL_CREATIVE_APP_PASSWORD",
+      "folder": "INBOX"
+    },
+    {
+      "name": "old",
+      "type": "gmail_imap",
+      "email": "dorduncu@gmail.com",
+      "password": "env:GMAIL_OLD_APP_PASSWORD",
+      "folder": "[Gmail]/All Mail"
+    },
+    {
+      "name": "spare",
+      "type": "gmail_imap",
+      "email": "besinci@gmail.com",
+      "password": "env:GMAIL_SPARE_APP_PASSWORD",
+      "folder": "INBOX",
+      "enabled": false
+    },
+    {
+      "name": "hotmail",
+      "type": "graph",
+      "email": "hesap@hotmail.com",
+      "client_id": "env:MS_CLIENT_ID",
+      "folder": "inbox"
+    }
+  ]
+}

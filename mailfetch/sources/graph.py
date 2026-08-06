@@ -1,0 +1,189 @@
+"""Hotmail/Outlook.com — Microsoft Graph API (OAuth2, device-code flow).
+
+Microsoft kişisel hesaplarda IMAP basic-auth'u kapattığı için OAuth zorunlu.
+msal'in device-code akışı kullanılır: ilk çalıştırmada tarayıcıda kısa bir kod
+girilir, sonrası token cache'den (.tokens/<hesap>.json) sessizce yenilenir.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import msal
+import requests
+
+from ..models import Message
+from .base import Source, SourceError, clean_text, html_to_text
+
+GRAPH_ROOT = "https://graph.microsoft.com/v1.0"
+AUTHORITY = "https://login.microsoftonline.com/consumers"
+SCOPES = ["Mail.Read"]
+PAGE_SIZE = 50
+
+
+class GraphSource(Source):
+    def __init__(self, account, store):
+        super().__init__(account, store)
+        self._app: msal.PublicClientApplication | None = None
+
+    # --- kimlik doğrulama ------------------------------------------------
+
+    def _cache(self) -> msal.SerializableTokenCache:
+        cache = msal.SerializableTokenCache()
+        path = self.account.token_path
+        if path.exists():
+            cache.deserialize(path.read_text(encoding="utf-8"))
+        return cache
+
+    def _save_cache(self, cache: msal.SerializableTokenCache) -> None:
+        if cache.has_state_changed:
+            path = self.account.token_path
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(cache.serialize(), encoding="utf-8")
+
+    def _app_instance(self) -> tuple[msal.PublicClientApplication, msal.SerializableTokenCache]:
+        cache = self._cache()
+        app = msal.PublicClientApplication(
+            self.account.secret,  # client_id
+            authority=AUTHORITY,
+            token_cache=cache,
+        )
+        return app, cache
+
+    def authenticate(self) -> str:
+        """Etkileşimli device-code girişi. Bir kere çalıştırılır, sonrası cache'den yenilenir."""
+        app, cache = self._app_instance()
+        flow = app.initiate_device_flow(scopes=SCOPES)
+        if "user_code" not in flow:
+            raise SourceError(f"Device-code akışı başlatılamadı: {flow}")
+        print(flow["message"])  # kullanıcıya kod ve URL gösterir
+        result = app.acquire_token_by_device_flow(flow)
+        self._save_cache(cache)
+        if "access_token" not in result:
+            raise SourceError(
+                f"Yetkilendirme başarısız: {result.get('error_description', result)}"
+            )
+        return "yetkilendirme tamamlandı, token önbelleğe alındı"
+
+    def _access_token(self) -> str:
+        app, cache = self._app_instance()
+        accounts = app.get_accounts()
+        result = None
+        if accounts:
+            result = app.acquire_token_silent(SCOPES, account=accounts[0])
+        self._save_cache(cache)
+        if not result or "access_token" not in result:
+            raise SourceError(
+                "Bu hesap için geçerli token yok. Önce yetkilendirme çalıştır: "
+                "`python -m mailfetch auth <hesap-adı>`"
+            )
+        return result["access_token"]
+
+    def check(self) -> str:
+        token = self._access_token()
+        r = requests.get(
+            f"{GRAPH_ROOT}/me/mailFolders/{self.account.folder}",
+            headers={"Authorization": f"Bearer {token}"},
+            params={"$select": "displayName,totalItemCount"},
+            timeout=20,
+        )
+        if r.status_code != 200:
+            raise SourceError(
+                f"Graph mailFolders çağrısı başarısız ({r.status_code}): {r.text[:200]}"
+            )
+        data = r.json()
+        return f"bağlantı OK — '{data.get('displayName')}' içinde {data.get('totalItemCount')} mesaj"
+
+    # --- çekme ------------------------------------------------------------
+
+    def fetch(
+        self,
+        *,
+        limit: int | None = None,
+        since_days: int | None = None,
+        reset: bool = False,
+    ) -> list[Message]:
+        token = self._access_token()
+        headers = {"Authorization": f"Bearer {token}"}
+
+        last_datetime = None if reset else self.store.get_state(self.name, "last_datetime")
+        params = {
+            "$top": min(limit, PAGE_SIZE) if limit else PAGE_SIZE,
+            "$select": "id,internetMessageId,subject,from,toRecipients,receivedDateTime,"
+            "bodyPreview,isRead,hasAttachments",
+            "$orderby": "receivedDateTime desc",
+        }
+        if last_datetime:
+            params["$filter"] = f"receivedDateTime gt {last_datetime}"
+            del params["$orderby"]  # $filter + $orderby aynı alanda olmalı; basitlik için kaldırıldı
+        elif since_days:
+            since = (
+                datetime.now(timezone.utc).replace(microsecond=0)
+                - timedelta(days=since_days)
+            ).isoformat().replace("+00:00", "Z")
+            params["$filter"] = f"receivedDateTime ge {since}"
+            del params["$orderby"]
+
+        url = f"{GRAPH_ROOT}/me/mailFolders/{self.account.folder}/messages"
+        messages: list[Message] = []
+        newest_seen = last_datetime
+
+        while url:
+            r = requests.get(url, headers=headers, params=params, timeout=30)
+            params = None  # sonraki sayfalar @odata.nextLink içinde zaten kodlu
+            if r.status_code == 401:
+                raise SourceError("Token reddedildi/süresi doldu. Yeniden yetkilendir.")
+            if r.status_code == 429:
+                raise SourceError("Graph API kotası aşıldı (429). Birazdan tekrar dene.")
+            if r.status_code != 200:
+                raise SourceError(f"Graph mesaj listesi hata verdi ({r.status_code}): {r.text[:200]}")
+
+            payload = r.json()
+            for item in payload.get("value", []):
+                msg = self._to_message(item)
+                msg.account = self.name
+                messages.append(msg)
+                if not newest_seen or msg.date_utc > newest_seen:
+                    newest_seen = msg.date_utc
+                if limit and len(messages) >= limit:
+                    url = None
+                    break
+            else:
+                url = payload.get("@odata.nextLink")
+                if limit and len(messages) >= limit:
+                    url = None
+                continue
+            break
+
+        if newest_seen:
+            self.store.set_state(self.name, "last_datetime", newest_seen)
+        self.store.set_state(
+            self.name, "last_sync", datetime.now(timezone.utc).isoformat(timespec="seconds")
+        )
+        return messages
+
+    @staticmethod
+    def _to_message(item: dict) -> Message:
+        frm = item.get("from", {}).get("emailAddress", {}) or {}
+        to = ", ".join(
+            r.get("emailAddress", {}).get("address", "")
+            for r in item.get("toRecipients", []) or []
+        )
+        date_raw = item.get("receivedDateTime", "")
+        date_utc = date_raw.replace("Z", "+00:00") if date_raw else ""
+
+        return Message(
+            account="",  # çağıran doldurur (Source.fetch → build_source çağrısında account.name)
+            message_id=item.get("internetMessageId") or f"graph-id:{item.get('id', '')}",
+            source_uid=item.get("id", ""),
+            date_utc=date_utc,
+            from_name=clean_text(frm.get("name", "")),
+            from_addr=frm.get("address", ""),
+            to_addrs=clean_text(to, 500),
+            subject=clean_text(item.get("subject", "")),
+            snippet=html_to_text(item.get("bodyPreview", "")),
+            has_attachments=bool(item.get("hasAttachments")),
+            is_read=bool(item.get("isRead")),
+            folder="inbox",
+            labels="",
+        )

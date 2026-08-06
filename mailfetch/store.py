@@ -41,6 +41,38 @@ CREATE TABLE IF NOT EXISTS sync_state (
 );
 """
 
+# Forward-only migrations, applied via PRAGMA user_version. A freshly created
+# database (SCHEMA above) starts at version 0 and runs through every migration
+# up to SCHEMA_VERSION, same as an old database being upgraded — so the base
+# CREATE TABLE stays untouched (v1) and every schema change lives here (v2+).
+SCHEMA_VERSION = 2
+
+MIGRATIONS: dict[int, tuple[str, ...]] = {
+    2: (
+        "ALTER TABLE messages ADD COLUMN deleted_at TEXT",
+        # One-time repair: graph.py's _to_message() hardcoded folder="inbox" until
+        # this fix, so the junkmail account ("Gereksiz E-posta" / Junk Email
+        # folder) had every message stamped folder='inbox' instead of 'junkemail'.
+        "UPDATE messages SET folder = 'junkemail' "
+        "WHERE account = 'junkmail' AND folder = 'inbox'",
+    ),
+}
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    current = conn.execute("PRAGMA user_version").fetchone()[0]
+    for version in sorted(v for v in MIGRATIONS if v > current):
+        for statement in MIGRATIONS[version]:
+            try:
+                conn.execute(statement)
+            except sqlite3.OperationalError as exc:
+                # A fresh DB or one already patched by hand may already have the
+                # column; tolerate that specific failure, re-raise anything else.
+                if "duplicate column" not in str(exc).lower():
+                    raise
+        conn.execute(f"PRAGMA user_version = {version}")
+    conn.commit()
+
 
 class Store:
     def __init__(self, path: Path):
@@ -51,6 +83,7 @@ class Store:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.executescript(SCHEMA)
         self.conn.commit()
+        _migrate(self.conn)
 
     def close(self) -> None:
         self.conn.close()

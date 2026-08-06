@@ -50,11 +50,6 @@ SCHEMA_VERSION = 2
 MIGRATIONS: dict[int, tuple[str, ...]] = {
     2: (
         "ALTER TABLE messages ADD COLUMN deleted_at TEXT",
-        # One-time repair: graph.py's _to_message() hardcoded folder="inbox" until
-        # this fix, so the junkmail account ("Gereksiz E-posta" / Junk Email
-        # folder) had every message stamped folder='inbox' instead of 'junkemail'.
-        "UPDATE messages SET folder = 'junkemail' "
-        "WHERE account = 'junkmail' AND folder = 'inbox'",
     ),
 }
 

@@ -20,7 +20,7 @@
     {
       "name": "creative",
       "type": "gmail_imap",
-      "email": "your-creative@gmail.com",
+      "email": "ucuncu@gmail.com",
       "password": "env:GMAIL_CREATIVE_APP_PASSWORD",
       "folder": "INBOX"
     },

@@ -29,7 +29,7 @@ Her hesap için ayrı ayrı:
    ```
    GMAIL_PERSONAL_APP_PASSWORD=abcdxxxxwxyzqrst
    ```
-4. Aynısını `account2`, `account3`, `creative`, `account5` için tekrarla.
+4. Aynısını `accounts.json`'daki diğer Gmail hesapların için tekrarla.
 
 IMAP'in hesapta açık olduğundan emin ol: Gmail → Ayarlar (⚙) → **Tüm Ayarları
 Gör** → **İleri Yönlendirme ve POP/IMAP** sekmesi → IMAP Erişimi: Etkin.
@@ -105,7 +105,7 @@ ya da `--reset` sonrası). Artımlı durum varken verilirse yok sayılır ve
 ```powershell
 .\.venv\Scripts\python -m mailfetch stats                       # hesap başına özet
 .\.venv\Scripts\python -m mailfetch list --unread --limit 20    # okunmamışlar
-.\.venv\Scripts\python -m mailfetch list --account creative
+.\.venv\Scripts\python -m mailfetch list --account personal
 .\.venv\Scripts\python -m mailfetch list --from "google" --subject "güvenlik"
 .\.venv\Scripts\python -m mailfetch search "invoice"             # konu/gövde/gönderende ara
 .\.venv\Scripts\python -m mailfetch stats --json                # boru hattına vermek için

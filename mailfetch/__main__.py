@@ -4,10 +4,10 @@ Kullanım:
     python -m mailfetch check                    # tüm hesaplara bağlantı testi
     python -m mailfetch auth hotmail              # Graph hesabı için device-code girişi
     python -m mailfetch fetch                     # tüm etkin hesapları artımlı çek
-    python -m mailfetch fetch --account account2 --since-days 7
+    python -m mailfetch fetch --account personal --since-days 7
     python -m mailfetch fetch --reset --account hotmail   # o hesabı baştan tara
     python -m mailfetch list --unread --limit 20
-    python -m mailfetch search "invoice" --account creative
+    python -m mailfetch search "invoice" --account work
     python -m mailfetch stats
 """
 

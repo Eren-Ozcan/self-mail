@@ -105,6 +105,7 @@ def cmd_list(args: argparse.Namespace) -> int:
             accounts=args.account,
             unread_only=args.unread,
             since=args.since,
+            include_deleted=args.include_deleted,
             limit=args.limit,
         )
     if not rows:
@@ -125,6 +126,7 @@ def cmd_search(args: argparse.Namespace) -> int:
         rows = store.query(
             accounts=args.account,
             text=args.query,
+            include_deleted=args.include_deleted,
             limit=args.limit,
         )
     if not rows:
@@ -180,12 +182,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_list.add_argument("--account", nargs="*", help="Sadece belirtilen hesap(lar)")
     p_list.add_argument("--unread", action="store_true", help="Sadece okunmamışlar")
     p_list.add_argument("--since", help="ISO tarih (>=), örn. 2026-08-01")
+    p_list.add_argument(
+        "--include-deleted", action="store_true",
+        help="Sunucudan silinmiş/taşınmış (tazeleme geçişinde kaybolmuş) mailleri de göster",
+    )
     p_list.add_argument("--limit", type=int, default=30)
     p_list.set_defaults(func=cmd_list)
 
     p_search = sub.add_parser("search", help="Konu/gövde/gönderende metin arar")
     p_search.add_argument("query")
     p_search.add_argument("--account", nargs="*")
+    p_search.add_argument(
+        "--include-deleted", action="store_true",
+        help="Sunucudan silinmiş/taşınmış (tazeleme geçişinde kaybolmuş) mailleri de göster",
+    )
     p_search.add_argument("--limit", type=int, default=30)
     p_search.set_defaults(func=cmd_search)
 

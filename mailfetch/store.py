@@ -201,10 +201,13 @@ class Store:
         text: str | None = None,
         unread_only: bool = False,
         since: str | None = None,
+        include_deleted: bool = False,
         limit: int = 50,
     ) -> list[sqlite3.Row]:
         sql = ["SELECT * FROM messages WHERE 1=1"]
         params: list = []
+        if not include_deleted:
+            sql.append("AND deleted_at IS NULL")
         if accounts:
             sql.append(f"AND account IN ({','.join('?' * len(accounts))})")
             params.extend(accounts)
@@ -234,6 +237,6 @@ class Store:
                    SUM(CASE WHEN is_read = 0 THEN 1 ELSE 0 END) AS unread,
                    MIN(date_utc)                   AS oldest,
                    MAX(date_utc)                   AS newest
-            FROM messages GROUP BY account ORDER BY account
+            FROM messages WHERE deleted_at IS NULL GROUP BY account ORDER BY account
             """
         ).fetchall()

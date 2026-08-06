@@ -7,10 +7,23 @@ girilir, sonrası token cache'den (.tokens/<hesap>.json) sessizce yenilenir.
 
 from __future__ import annotations
 
+import sys
 from datetime import datetime, timedelta, timezone
 
 import msal
 import requests
+
+
+def _parse_dt(value: str) -> datetime | None:
+    """Parses a Graph receivedDateTime-style ISO string for correct chronological
+    comparison — comparing the raw strings breaks when fractional-second precision
+    varies between responses (Graph sometimes returns 7-digit fractions)."""
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None
 
 from ..models import Message
 from .base import Source, SourceError, clean_text, html_to_text
@@ -113,20 +126,31 @@ class GraphSource(Source):
             "bodyPreview,isRead,hasAttachments",
             "$orderby": "receivedDateTime desc",
         }
+        if since_days and last_datetime:
+            print(
+                f"[UYARI] {self.name}: --since-days yok sayıldı (artımlı durum mevcut). "
+                f"Baştan taramak için --reset kullan.",
+                file=sys.stderr,
+            )
+
         if last_datetime:
             params["$filter"] = f"receivedDateTime gt {last_datetime}"
-            del params["$orderby"]  # $filter + $orderby aynı alanda olmalı; basitlik için kaldırıldı
+            # Sort ascending (oldest pending first) so a `limit` cutoff takes a
+            # contiguous prefix of the backlog instead of the newest N — see the
+            # matching Gmail fix for why "newest N" leaves a permanent gap.
+            params["$orderby"] = "receivedDateTime asc"
         elif since_days:
             since = (
                 datetime.now(timezone.utc).replace(microsecond=0)
                 - timedelta(days=since_days)
             ).isoformat().replace("+00:00", "Z")
             params["$filter"] = f"receivedDateTime ge {since}"
-            del params["$orderby"]
+            params["$orderby"] = "receivedDateTime asc"
 
         url = f"{GRAPH_ROOT}/me/mailFolders/{self.account.folder}/messages"
         messages: list[Message] = []
         newest_seen = last_datetime
+        newest_seen_dt = _parse_dt(last_datetime) if last_datetime else None
 
         while url:
             r = requests.get(url, headers=headers, params=params, timeout=30)
@@ -141,9 +165,10 @@ class GraphSource(Source):
             payload = r.json()
             for item in payload.get("value", []):
                 msg = self._to_message(item)
-                msg.account = self.name
                 messages.append(msg)
-                if not newest_seen or msg.date_utc > newest_seen:
+                msg_dt = _parse_dt(msg.date_utc)
+                if msg_dt and (newest_seen_dt is None or msg_dt > newest_seen_dt):
+                    newest_seen_dt = msg_dt
                     newest_seen = msg.date_utc
                 if limit and len(messages) >= limit:
                     url = None

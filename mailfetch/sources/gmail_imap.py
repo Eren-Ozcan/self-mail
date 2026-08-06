@@ -15,6 +15,7 @@ import email
 import imaplib
 import re
 import socket
+import sys
 from datetime import datetime, timedelta, timezone
 from email.header import decode_header, make_header
 from email.message import Message as EmailMessage
@@ -116,9 +117,21 @@ class GmailIMAPSource(Source):
             if reset or (stored_validity and stored_validity != uidvalidity):
                 last_uid = 0
 
+            if since_days and last_uid:
+                print(
+                    f"[UYARI] {self.name}: --since-days yok sayıldı (artımlı durum mevcut). "
+                    f"Baştan taramak için --reset kullan.",
+                    file=sys.stderr,
+                )
+
             uids = self._search(conn, last_uid, since_days)
             if limit:
-                uids = uids[-limit:]
+                # Take the OLDEST pending N, not the newest — otherwise last_uid
+                # jumps straight to the top of the range and everything between
+                # the old last_uid and this batch's start is skipped forever.
+                # Leaving the remainder unprocessed means the next run picks up
+                # right where this one left off (UID last_uid+1:*), no gap.
+                uids = uids[:limit]
             if not uids:
                 self.store.set_state(self.name, "uidvalidity", uidvalidity)
                 return []

@@ -164,8 +164,7 @@ class GraphSource(Source):
 
             payload = r.json()
             for item in payload.get("value", []):
-                msg = self._to_message(item)
-                messages.append(msg)
+                messages.append(self._to_message(item))
                 msg_dt = _parse_dt(msg.date_utc)
                 if msg_dt and (newest_seen_dt is None or msg_dt > newest_seen_dt):
                     newest_seen_dt = msg_dt
@@ -187,8 +186,7 @@ class GraphSource(Source):
         )
         return messages
 
-    @staticmethod
-    def _to_message(item: dict) -> Message:
+    def _to_message(self, item: dict) -> Message:
         frm = item.get("from", {}).get("emailAddress", {}) or {}
         to = ", ".join(
             r.get("emailAddress", {}).get("address", "")
@@ -198,7 +196,7 @@ class GraphSource(Source):
         date_utc = date_raw.replace("Z", "+00:00") if date_raw else ""
 
         return Message(
-            account="",  # çağıran doldurur (Source.fetch → build_source çağrısında account.name)
+            account=self.name,
             message_id=item.get("internetMessageId") or f"graph-id:{item.get('id', '')}",
             source_uid=item.get("id", ""),
             date_utc=date_utc,
@@ -209,6 +207,6 @@ class GraphSource(Source):
             snippet=html_to_text(item.get("bodyPreview", "")),
             has_attachments=bool(item.get("hasAttachments")),
             is_read=bool(item.get("isRead")),
-            folder="inbox",
+            folder=self.account.folder,
             labels="",
         )

@@ -1,0 +1,130 @@
+"""Tests for GmailIMAPSource's incremental fetch — in particular the --limit
+gap bug where taking the newest N pending UIDs permanently skipped everything
+in between (see mailfetch/sources/gmail_imap.py fetch())."""
+from __future__ import annotations
+
+import pytest
+
+from mailfetch.config import Account
+from mailfetch.sources.gmail_imap import GmailIMAPSource
+from mailfetch.store import Store
+
+
+class FakeIMAP:
+    """Minimal imaplib.IMAP4_SSL stand-in backed by an in-memory UID -> raw map."""
+
+    def __init__(self, messages: dict[int, bytes]):
+        self.messages = messages
+        self.uidvalidity = "1"
+
+    def select(self, folder, readonly=True):
+        return "OK", [str(len(self.messages)).encode()]
+
+    def response(self, key):
+        if key == "UIDVALIDITY":
+            return "OK", [self.uidvalidity.encode()]
+        return "OK", [None]
+
+    def uid(self, command, *args):
+        if command == "search":
+            _tag, *criteria = args
+            if criteria[0] == "UID":
+                lo = int(criteria[1].split(":")[0])
+                uids = sorted(u for u in self.messages if u >= lo)
+            else:
+                uids = sorted(self.messages)
+            return "OK", [b" ".join(str(u).encode() for u in uids)]
+        if command == "fetch":
+            chunk, spec = args
+            requested = [int(x) for x in chunk.split(",")]
+            data = []
+            for uid in requested:
+                if "BODY.PEEK[]" in spec:
+                    prefix = f"{uid} (UID {uid} FLAGS ())".encode()
+                    data.append((prefix, self.messages[uid]))
+                else:
+                    data.append(f"{uid} (UID {uid} FLAGS (\\Seen))".encode())
+            return "OK", data
+        raise AssertionError(f"unexpected uid command: {command}")
+
+    def close(self):
+        pass
+
+    def logout(self):
+        pass
+
+
+def _raw_email(subject: str) -> bytes:
+    return (
+        f"Subject: {subject}\r\n"
+        f"From: sender@example.com\r\n"
+        f"Message-ID: <{subject}@example.com>\r\n"
+        f"Date: Thu, 06 Aug 2026 10:00:00 +0000\r\n"
+        f"\r\n"
+        f"body\r\n"
+    ).encode()
+
+
+@pytest.fixture
+def account() -> Account:
+    return Account(
+        name="test", type="gmail_imap", email="t@example.com", folder="INBOX",
+        raw={"password": "x"},
+    )
+
+
+def _source(account, store, fake_conn, monkeypatch) -> GmailIMAPSource:
+    source = GmailIMAPSource(account, store)
+    monkeypatch.setattr(source, "_connect", lambda: fake_conn)
+    return source
+
+
+def test_limit_does_not_skip_messages_across_runs(tmp_path, account, monkeypatch):
+    """Repeatedly fetching with a limit smaller than the backlog must eventually
+    cover every pending message, with no gaps — this is the bug from the
+    fix-prompt's item 1."""
+    messages = {i: _raw_email(f"msg{i}") for i in range(1, 11)}  # 10 pending
+    fake_conn = FakeIMAP(messages)
+    store = Store(tmp_path / "mail.db")
+    source = _source(account, store, fake_conn, monkeypatch)
+
+    fetched: list = []
+    for _ in range(3):  # 4 + 4 + 2 covers all 10
+        batch = source.fetch(limit=4)
+        store.save(batch)
+        fetched.extend(batch)
+
+    fetched_ids = {m.message_id for m in fetched}
+    assert fetched_ids == {f"<msg{i}@example.com>" for i in range(1, 11)}
+    store.close()
+
+
+def test_since_days_warning_when_incremental_state_exists(
+    tmp_path, account, monkeypatch, capsys
+):
+    fake_conn = FakeIMAP({1: _raw_email("m1")})
+    store = Store(tmp_path / "mail.db")
+    store.set_state(account.name, "last_uid", "1")
+    store.set_state(account.name, "uidvalidity", fake_conn.uidvalidity)
+    source = _source(account, store, fake_conn, monkeypatch)
+
+    source.fetch(since_days=7)
+
+    captured = capsys.readouterr()
+    assert "[UYARI]" in captured.err
+    assert "--since-days" in captured.err
+    store.close()
+
+
+def test_since_days_used_when_no_incremental_state(tmp_path, account, monkeypatch, capsys):
+    """No prior last_uid -> since_days should actually apply, no warning."""
+    fake_conn = FakeIMAP({1: _raw_email("m1")})
+    store = Store(tmp_path / "mail.db")
+    source = _source(account, store, fake_conn, monkeypatch)
+
+    msgs = source.fetch(since_days=7)
+
+    captured = capsys.readouterr()
+    assert "[UYARI]" not in captured.err
+    assert len(msgs) == 1
+    store.close()

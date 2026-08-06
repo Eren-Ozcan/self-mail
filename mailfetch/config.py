@@ -55,7 +55,7 @@ def resolve_secret(value: Any, *, field_name: str, account: str) -> str:
 @dataclass
 class Account:
     name: str
-    type: str  # "gmail_imap" | "graph"
+    type: str  # "gmail_imap" | "outlook_imap" | "graph"
     email: str
     enabled: bool = True
     folder: str = ""

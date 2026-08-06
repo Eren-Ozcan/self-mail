@@ -14,6 +14,7 @@ Kullanım:
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import sys
 
@@ -117,15 +118,24 @@ def cmd_fetch(args: argparse.Namespace) -> int:
     return 0 if ok_all else 1
 
 
+def _print_json(rows) -> None:
+    print(json.dumps([dict(r) for r in rows], ensure_ascii=False, indent=2))
+
+
 def cmd_list(args: argparse.Namespace) -> int:
     with Store(DEFAULT_DB) as store:
         rows = store.query(
             accounts=args.account,
+            sender=args.from_addr,
+            subject=args.subject,
             unread_only=args.unread,
             since=args.since,
             include_deleted=args.include_deleted,
             limit=args.limit,
         )
+    if args.json:
+        _print_json(rows)
+        return 0
     if not rows:
         print("(sonuç yok)")
         return 0
@@ -143,10 +153,15 @@ def cmd_search(args: argparse.Namespace) -> int:
     with Store(DEFAULT_DB) as store:
         rows = store.query(
             accounts=args.account,
+            sender=args.from_addr,
+            subject=args.subject,
             text=args.query,
             include_deleted=args.include_deleted,
             limit=args.limit,
         )
+    if args.json:
+        _print_json(rows)
+        return 0
     if not rows:
         print("(sonuç yok)")
         return 0
@@ -160,6 +175,9 @@ def cmd_search(args: argparse.Namespace) -> int:
 def cmd_stats(args: argparse.Namespace) -> int:
     with Store(DEFAULT_DB) as store:
         rows = store.stats()
+    if args.json:
+        _print_json(rows)
+        return 0
     if not rows:
         print("Henüz mesaj çekilmemiş. Önce: python -m mailfetch fetch")
         return 0
@@ -169,6 +187,13 @@ def cmd_stats(args: argparse.Namespace) -> int:
             f"{row['account']:<12} {row['total']:>8} {row['unread'] or 0:>10}  "
             f"{(row['oldest'] or '')[:10]} → {(row['newest'] or '')[:10]}"
         )
+    return 0
+
+
+def cmd_purge(args: argparse.Namespace) -> int:
+    with Store(DEFAULT_DB) as store:
+        removed = store.delete_account(args.account)
+    print(f"{args.account}: {removed} mesaj kalıcı olarak silindi.")
     return 0
 
 
@@ -200,25 +225,38 @@ def build_parser() -> argparse.ArgumentParser:
     p_list.add_argument("--account", nargs="*", help="Sadece belirtilen hesap(lar)")
     p_list.add_argument("--unread", action="store_true", help="Sadece okunmamışlar")
     p_list.add_argument("--since", help="ISO tarih (>=), örn. 2026-08-01")
+    p_list.add_argument("--from", dest="from_addr", help="Gönderen adres/adı içinde ara")
+    p_list.add_argument("--subject", help="Konu içinde ara")
     p_list.add_argument(
         "--include-deleted", action="store_true",
         help="Sunucudan silinmiş/taşınmış (tazeleme geçişinde kaybolmuş) mailleri de göster",
     )
+    p_list.add_argument("--json", action="store_true", help="JSON çıktısı (boru hattına vermek için)")
     p_list.add_argument("--limit", type=int, default=30)
     p_list.set_defaults(func=cmd_list)
 
     p_search = sub.add_parser("search", help="Konu/gövde/gönderende metin arar")
     p_search.add_argument("query")
     p_search.add_argument("--account", nargs="*")
+    p_search.add_argument("--from", dest="from_addr", help="Gönderen adres/adı içinde ara")
+    p_search.add_argument("--subject", help="Konu içinde ara")
     p_search.add_argument(
         "--include-deleted", action="store_true",
         help="Sunucudan silinmiş/taşınmış (tazeleme geçişinde kaybolmuş) mailleri de göster",
     )
+    p_search.add_argument("--json", action="store_true", help="JSON çıktısı (boru hattına vermek için)")
     p_search.add_argument("--limit", type=int, default=30)
     p_search.set_defaults(func=cmd_search)
 
     p_stats = sub.add_parser("stats", help="Hesap başına özet sayaçlar")
+    p_stats.add_argument("--json", action="store_true", help="JSON çıktısı (boru hattına vermek için)")
     p_stats.set_defaults(func=cmd_stats)
+
+    p_purge = sub.add_parser(
+        "purge", help="Bir hesabın tüm yerel mesajlarını kalıcı olarak siler (geri alınamaz)"
+    )
+    p_purge.add_argument("account", help="Silinecek hesap adı")
+    p_purge.set_defaults(func=cmd_purge)
 
     return p
 

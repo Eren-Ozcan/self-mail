@@ -14,8 +14,8 @@ build/
 dist/
 *.egg-info/
 
-# export çıktıları
-exports/
+# pytest
+.pytest_cache/
 
 # çalışma zamanı logları
 *.log

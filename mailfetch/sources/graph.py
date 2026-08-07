@@ -83,12 +83,21 @@ class GraphSource(Source):
         accounts = app.get_accounts()
         result = None
         if accounts:
-            result = app.acquire_token_silent(SCOPES, account=accounts[0])
+            # ..._with_error surfaces *why* the silent refresh failed (expired
+            # refresh token vs. revoked consent vs. network); the plain
+            # acquire_token_silent collapses all of those to None.
+            result = app.acquire_token_silent_with_error(SCOPES, account=accounts[0])
         self._save_cache(cache)
         if not result or "access_token" not in result:
+            if not accounts:
+                detail = "token önbelleğinde hesap yok"
+            elif result:
+                detail = result.get("error_description") or result.get("error") or str(result)
+            else:
+                detail = "sessiz yenileme sonuç döndürmedi"
             raise SourceError(
-                "Bu hesap için geçerli token yok. Önce yetkilendirme çalıştır: "
-                "`python -m mailfetch auth <hesap-adı>`"
+                f"Bu hesap için geçerli token alınamadı ({detail.splitlines()[0][:200]}). "
+                f"Yeniden yetkilendir: `python -m mailfetch auth {self.name}`"
             )
         return result["access_token"]
 

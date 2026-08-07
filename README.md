@@ -113,10 +113,24 @@ ya da `--reset` sonrası). Artımlı durum varken verilirse yok sayılır ve
 2. `digests/YYYY-MM-DD.md` dosyasına o çalıştırmanın özetini **ekler** (aynı gün
    içinde birkaç kez çalışırsa önceki bölümler korunur): hesap başına yeni mesaj
    sayısı, yeni mesajların gönderen/konu listesi, başarısız hesapların hatası,
+   yetkisi düşen hesaplar (ayrı ve en üstte — bkz. aşağıdaki not),
 3. Windows toast bildirimi gösterir ("N yeni mesaj, M okunmamış").
 
 `digests/` gitignore'da — mail konusu ve gönderen bilgisi içerir, commit edilmez.
 Digest'teki saatler yereldir; veritabanı UTC saklamaya devam eder.
+
+### Yetki düşmesi
+
+Bir hesabın yetkisi düşerse (Hotmail'de Graph token'ının süresi dolar, Gmail'de
+uygulama şifresi iptal edilirse) bu, geçici ağ hatalarından ayrı raporlanır:
+CLI'da `[YETKİ]` etiketi, digest'te en üstte kendi bölümü, bildirimde ise ikinci
+satırın tamamı. Ayrımın sebebi kendiliğinden düzelmemesi — sen bir şey yapana
+kadar o hesaptan tek mail gelmez.
+
+Hotmail'de çözüm `python -m mailfetch auth hotmail`, Gmail'de yeni bir uygulama
+şifresi üretip `.env`'i güncellemek. Microsoft kişisel hesaplarda refresh token
+süreli olduğu için bu adım hotmail'de zaman zaman tekrarlanır; Gmail
+uygulama şifreleri kendiliğinden düşmez.
 
 ### Zamanlanmış görev (her gece 02:00)
 
@@ -151,6 +165,23 @@ zamanlanmış görev listesinden fark edilir.
 .\.venv\Scripts\python -m mailfetch search "invoice"             # konu/gövde/gönderende ara
 .\.venv\Scripts\python -m mailfetch stats --json                # boru hattına vermek için
 ```
+
+### Tam gövdeyi okuma
+
+`list` ve `search` çıktısının ilk sütunu mesaj numarasıdır; `body` o mesajın
+tam metnini getirir:
+
+```powershell
+.\.venv\Scripts\python -m mailfetch search "Wonderlic"
+.\.venv\Scripts\python -m mailfetch body 58          # başlıklar + tam gövde
+.\.venv\Scripts\python -m mailfetch body 58 --json   # gövde dâhil JSON
+```
+
+Veritabanı gövdeleri saklamaz — `snippet` sütunu ilk ~300 karakteri tutar — bu
+yüzden `body` ilgili hesaba (Gmail'de IMAP, Hotmail'de Graph) yeniden bağlanıp
+mesajı o an çeker. Yani `body` çevrimdışı çalışmaz ve mesaj sunucudan silinmişse
+hata verir. HTML mailler okunabilir düz metne çevrilir; `text/plain` parçası
+varsa o tercih edilir.
 
 Sunucudan silinmiş/taşınmış mailler varsayılan olarak gizlenir (tombstone —
 hiçbir zaman sert silinmez); `list`/`search`'e `--include-deleted` ekleyerek
@@ -188,7 +219,7 @@ mailfetch/
     gmail_imap.py      # Gmail — IMAP + uygulama şifresi, UID tabanlı artımlı çekim
     outlook_imap.py    # Outlook/Hotmail IMAP denemesi (Microsoft artık kapattı, çalışmıyor)
     graph.py            # Hotmail — Microsoft Graph, OAuth device-code + token cache
-  __main__.py         # CLI (check / auth / fetch / daily / list / search / stats / purge)
+  __main__.py         # CLI (check / auth / fetch / daily / list / search / body / stats / purge)
 tests/                # pytest — ağ çağrısı yok, IMAP sahtelenmiş
 pyproject.toml       # paket tanımı + `mailfetch` konsol komutu
 accounts.json       # gerçek hesap listesi (gitignore'da)

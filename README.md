@@ -100,7 +100,48 @@ kullanılmalı.
 ya da `--reset` sonrası). Artımlı durum varken verilirse yok sayılır ve
 `[UYARI]` basılır — o durumda `--reset` kullan.
 
-## 4) Sorgula
+## 4) Günlük otomatik çekim
+
+```powershell
+.\.venv\Scripts\python -m mailfetch daily              # çek + digest yaz + bildirim
+.\.venv\Scripts\python -m mailfetch daily --no-toast   # bildirimsiz
+```
+
+`daily`, `fetch`ten farklı olarak çıktıyı arşive ve masaüstü bildirimine yönlendirir:
+
+1. Tüm etkin hesapları çeker (artımlı, `fetch` ile aynı mantık),
+2. `digests/YYYY-MM-DD.md` dosyasına o çalıştırmanın özetini **ekler** (aynı gün
+   içinde birkaç kez çalışırsa önceki bölümler korunur): hesap başına yeni mesaj
+   sayısı, yeni mesajların gönderen/konu listesi, başarısız hesapların hatası,
+3. Windows toast bildirimi gösterir ("N yeni mesaj, M okunmamış").
+
+`digests/` gitignore'da — mail konusu ve gönderen bilgisi içerir, commit edilmez.
+Digest'teki saatler yereldir; veritabanı UTC saklamaya devam eder.
+
+### Zamanlanmış görev (her gece 02:00)
+
+Windows Task Scheduler'a şu görev kayıtlı:
+
+```powershell
+Get-ScheduledTaskInfo -TaskName "self-mail daily fetch"    # son/sonraki çalışma
+Start-ScheduledTask   -TaskName "self-mail daily fetch"    # elle tetikle
+Unregister-ScheduledTask -TaskName "self-mail daily fetch" # kaldır
+```
+
+Kurulumdaki tercihler ve nedenleri:
+
+- **`pythonw.exe`** — gece konsol penceresi açılıp odak çalmasın diye.
+- **Sadece kullanıcı oturum açıkken** — toast bildiriminin görünebilmesi için bir
+  oturum gerekir; "logon olmadan da çalıştır" seçilseydi bildirim sessizce düşerdi.
+- **`-StartWhenAvailable`** — makine 02:00'de kapalıysa görev atlanmaz, açılışta
+  ilk fırsatta çalışır.
+- **`-WakeToRun`** — uyku modundaki makineyi çekim için uyandırır.
+
+Görevin çıkış kodu, herhangi bir hesap başarısız olduğunda 1'dir (Task
+Scheduler'da `LastTaskResult: 1`), böylece bir hesabın token'ı düştüğünde
+zamanlanmış görev listesinden fark edilir.
+
+## 5) Sorgula
 
 ```powershell
 .\.venv\Scripts\python -m mailfetch stats                       # hesap başına özet
@@ -140,12 +181,14 @@ mailfetch/
   models.py         # kaynaktan bağımsız Message modeli
   store.py           # SQLite: mesajlar, migration, senkron durumu, reconcile()
   runner.py          # hesapları paralel çeken thread havuzu
+  digest.py           # günlük özet markdown'ı üretir ve digests/ altına yazar
+  notify.py           # Windows toast bildirimi (ek bağımlılık yok, best-effort)
   sources/
     base.py           # Source arayüzü + ortak metin yardımcıları
     gmail_imap.py      # Gmail — IMAP + uygulama şifresi, UID tabanlı artımlı çekim
     outlook_imap.py    # Outlook/Hotmail IMAP denemesi (Microsoft artık kapattı, çalışmıyor)
     graph.py            # Hotmail — Microsoft Graph, OAuth device-code + token cache
-  __main__.py         # CLI (check / auth / fetch / list / search / stats / purge)
+  __main__.py         # CLI (check / auth / fetch / daily / list / search / stats / purge)
 tests/                # pytest — ağ çağrısı yok, IMAP sahtelenmiş
 pyproject.toml       # paket tanımı + `mailfetch` konsol komutu
 accounts.json       # gerçek hesap listesi (gitignore'da)
@@ -155,7 +198,20 @@ accounts.example.json  # şablon
 .tokens/             # Graph OAuth token cache'i (gitignore'da)
 mail.db               # SQLite veritabanı (gitignore'da)
 fetch.log             # her fetch çalıştırmasının hesap başına sonucu (gitignore'da)
+digests/             # günlük özetler, gün başına bir .md (gitignore'da)
 ```
+
+## Sorun giderme
+
+**`AADSTS70000: the grant is expired`** — Microsoft hesabının şifresi değişmiş
+(ya da güvenlik olayı sonrası oturumlar iptal edilmiş) olabilir; bu tüm refresh
+token'ları geçersiz kılar. Çözüm tek seferlik yeniden yetkilendirme:
+`python -m mailfetch auth hotmail`. `hotmail` ve `hotmail_junk` aynı token
+dosyasını paylaştığı için tek komut ikisini de düzeltir.
+
+**`fetch.log`'da `PermissionError`** — `fetch`/`daily` çıktısını `>> fetch.log`
+ile yönlendirme; program zaten aynı dosyayı kendi log handler'ıyla açıyor ve
+Windows'ta ikinci açılış çakışıyor. Komutu yönlendirmeden çalıştırman yeterli.
 
 ## Gmail API'ye ne zaman geçilir
 

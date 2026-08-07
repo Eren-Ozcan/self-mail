@@ -9,6 +9,7 @@ kaybı işin başarısı sayılmaz.
 
 from __future__ import annotations
 
+import base64
 import platform
 import subprocess
 from xml.sax.saxutils import escape
@@ -31,12 +32,20 @@ $toast = New-Object Windows.UI.Notifications.ToastNotification $xml
 """
 
 
+def _sanitize(text: str) -> str:
+    """XML'e güvenli hale getirir. Satır sonları ayrıca temizlenir: betik payload'ı
+    PowerShell here-string'inin içine gömülüyor ve satır başındaki bir `'@`
+    dizisi here-string'i erkenden kapatır — mail konusundan gelen metin bunu
+    tetikleyebilmemeli."""
+    return escape(text.replace("\r", " ").replace("\n", " "))
+
+
 def _toast_xml(title: str, lines: list[str]) -> str:
-    body = "".join(f"<text>{escape(line)}</text>" for line in lines[:2])
+    body = "".join(f"<text>{_sanitize(line)}</text>" for line in lines[:2])
     return (
         '<toast activationType="protocol" launch="">'
         '<visual><binding template="ToastGeneric">'
-        f"<text>{escape(title)}</text>{body}"
+        f"<text>{_sanitize(title)}</text>{body}"
         "</binding></visual>"
         "</toast>"
     )
@@ -47,12 +56,15 @@ def notify(title: str, lines: list[str]) -> bool:
     if platform.system() != "Windows":
         return False
     script = _SCRIPT.format(payload=_toast_xml(title, lines), aumid=AUMID)
+    # Betik -EncodedCommand ile (UTF-16LE + base64) geçilir. Komut satırından ya
+    # da stdin'den düz metin vermek, Türkçe karakterleri ve emojiyi konsolun
+    # yerel kod sayfasından (cp1254) geçirmeye çalışıp UnicodeEncodeError'a
+    # düşüyordu; base64 bu katmanı tamamen atlar ve alıntılama sorununu da çözer.
+    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
     try:
         proc = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "-"],
-            input=script,
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
             capture_output=True,
-            text=True,
             timeout=30,
         )
         return proc.returncode == 0

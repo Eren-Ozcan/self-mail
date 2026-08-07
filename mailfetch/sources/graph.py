@@ -69,7 +69,10 @@ class GraphSource(Source):
         flow = app.initiate_device_flow(scopes=SCOPES)
         if "user_code" not in flow:
             raise SourceError(f"Device-code akışı başlatılamadı: {flow}")
-        print(flow["message"])  # kullanıcıya kod ve URL gösterir
+        # flush zorunlu: stdout bir TTY'ye bağlı değilken (pipe, log dosyası,
+        # zamanlanmış görev) blok tamponlanır ve device kodu, akış zaten
+        # beklemeye geçtiği hâlde ekrana hiç düşmez.
+        print(flow["message"], flush=True)  # kullanıcıya kod ve URL gösterir
         result = app.acquire_token_by_device_flow(flow)
         self._save_cache(cache)
         if "access_token" not in result:

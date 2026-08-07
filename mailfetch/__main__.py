@@ -17,8 +17,11 @@ import argparse
 import json
 import logging
 import sys
+from datetime import datetime, timezone
 
 from .config import Account, ConfigError, DEFAULT_DB, LOG_FILE, select_accounts
+from .digest import build_digest, toast_lines, write_digest
+from .notify import notify
 from .runner import fetch_all
 from .sources import build_source
 from .sources.base import SourceError
@@ -58,6 +61,12 @@ def cmd_check(args: argparse.Namespace) -> int:
             except (SourceError, ConfigError) as exc:
                 ok_all = False
                 print(f"[FAIL] {acc.name:<12} {exc}")
+            except Exception as exc:
+                # A socket timeout or any other unexpected error must fail just
+                # this account — otherwise one flaky connection aborts the whole
+                # sweep and the remaining accounts are never tested.
+                ok_all = False
+                print(f"[FAIL] {acc.name:<12} beklenmeyen hata: {exc}")
     return 0 if ok_all else 1
 
 
@@ -116,6 +125,64 @@ def cmd_fetch(args: argparse.Namespace) -> int:
     print(f"\n{summary}")
     logger.info(summary)
     return 0 if ok_all else 1
+
+
+def cmd_daily(args: argparse.Namespace) -> int:
+    """Zamanlanmış günlük çalıştırma: çek → digest yaz → masaüstü bildirimi.
+
+    `fetch`ten farkı, çıktının insana değil arşive ve bildirime gitmesi. Bildirim
+    ya da digest yazımı başarısız olsa bile çekimin sonucu exit code'u belirler —
+    zamanlanmış görev "mail çekildi mi" sorusuna cevap versin diye."""
+    try:
+        accounts = select_accounts(args.account)
+    except ConfigError as exc:
+        _print_err(str(exc))
+        return 1
+
+    started_at = datetime.now(timezone.utc)
+    results = fetch_all(
+        accounts,
+        refresh=not args.no_refresh,
+        db_path=DEFAULT_DB,
+        max_workers=min(len(accounts), 6),
+    )
+    finished_at = datetime.now(timezone.utc)
+
+    with Store(DEFAULT_DB) as store:
+        # Sadece bu çalıştırmadaki hesaplarla sınırla: `--account` ile daraltılmış
+        # bir çalıştırma, paralel çalışan başka bir fetch'in yazdıklarını
+        # kendi özetine katmasın.
+        rows = store.fetched_since(
+            started_at.isoformat(timespec="seconds"),
+            accounts=[a.name for a in accounts],
+        )
+
+    logger = _fetch_logger()
+    for r in results:
+        line = (
+            f"[OK]   {r.account:<12} {r.new_count} yeni / {r.total_count} çekildi"
+            if r.ok
+            else f"[FAIL] {r.account:<12} {r.error}"
+        )
+        print(line)
+        logger.info(line)
+
+    # Digest'te her şey yerel saatle görünür (dosya adı da yerel güne göre),
+    # DB sorgusu ise UTC damgasıyla yapılır — ikisini karıştırmamak için dönüşüm
+    # tam burada, sunum sınırında yapılıyor.
+    local_start = started_at.astimezone()
+    text = build_digest(
+        results, rows, started_at=local_start, finished_at=finished_at.astimezone()
+    )
+    path = write_digest(text, local_start)
+    print(f"\nDigest: {path}")
+    logger.info(f"digest yazıldı: {path}")
+
+    if not args.no_toast:
+        total_new = sum(r.new_count for r in results if r.ok)
+        notify(f"self-mail — {total_new} yeni mail", toast_lines(results, rows))
+
+    return 0 if all(r.ok for r in results) else 1
 
 
 def _print_json(rows) -> None:
@@ -220,6 +287,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="Okundu/okunmadı + silinme tazeleme geçişini atla (varsayılan: son 14 günü tazeler)",
     )
     p_fetch.set_defaults(func=cmd_fetch)
+
+    p_daily = sub.add_parser(
+        "daily",
+        help="Zamanlanmış günlük çalıştırma: çeker, digests/ altına özet yazar, bildirim gösterir",
+    )
+    p_daily.add_argument("--account", nargs="*", help="Sadece belirtilen hesap(lar)")
+    p_daily.add_argument("--no-toast", action="store_true", help="Masaüstü bildirimini atla")
+    p_daily.add_argument("--no-refresh", action="store_true", help="Okundu/silinme tazelemesini atla")
+    p_daily.set_defaults(func=cmd_daily)
 
     p_list = sub.add_parser("list", help="Yerel veritabanındaki mesajları listeler")
     p_list.add_argument("--account", nargs="*", help="Sadece belirtilen hesap(lar)")

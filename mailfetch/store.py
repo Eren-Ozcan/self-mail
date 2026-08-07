@@ -182,6 +182,21 @@ class Store:
         self.conn.commit()
         return {"updated": updated, "deleted": deleted}
 
+    def fetched_since(self, ts: str, *, accounts: list[str] | None = None) -> list[sqlite3.Row]:
+        """Returns messages first stored at or after `ts` (ISO UTC). `fetched_at` is
+        only written on INSERT — the ON CONFLICT branch in save() deliberately leaves
+        it alone — so this is exactly the set of newly-seen messages for a run that
+        recorded its start timestamp, not everything the run touched."""
+        sql = [
+            "SELECT * FROM messages WHERE fetched_at >= ? AND deleted_at IS NULL"
+        ]
+        params: list = [ts]
+        if accounts:
+            sql.append(f"AND account IN ({','.join('?' * len(accounts))})")
+            params.extend(accounts)
+        sql.append("ORDER BY account, date_utc DESC")
+        return self.conn.execute(" ".join(sql), params).fetchall()
+
     def delete_account(self, account: str) -> int:
         cur = self.conn.execute("DELETE FROM messages WHERE account = ?", (account,))
         self.conn.commit()

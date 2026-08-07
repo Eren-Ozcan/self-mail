@@ -15,6 +15,7 @@ ENV_FILE = ROOT / ".env"
 TOKEN_DIR = ROOT / ".tokens"
 DEFAULT_DB = ROOT / "mail.db"
 LOG_FILE = ROOT / "fetch.log"
+DIGEST_DIR = ROOT / "digests"
 
 
 class ConfigError(Exception):

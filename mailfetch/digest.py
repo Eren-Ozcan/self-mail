@@ -64,10 +64,25 @@ def build_digest(
     )
     out.append("")
 
-    if failed:
+    # Yetki düşmesi ayrı ve önce yazılır: kendiliğinden düzelmez, sen bir şey
+    # yapana kadar o hesaptan tek mail gelmez. Sıradan bir hata satırının
+    # arasında kaybolursa günler sonra fark edilir.
+    needs_auth = [r for r in failed if r.needs_auth]
+    other_failed = [r for r in failed if not r.needs_auth]
+
+    if needs_auth:
+        out.append("### ⚠ Yetkilendirme gerekiyor")
+        out.append("")
+        for r in needs_auth:
+            out.append(f"- **{r.account}** — {r.error}")
+        out.append("")
+        out.append("_Bu hesaplar yeniden yetkilendirilene kadar mail çekmiyor._")
+        out.append("")
+
+    if other_failed:
         out.append("### Başarısız hesaplar")
         out.append("")
-        for r in failed:
+        for r in other_failed:
             out.append(f"- **{r.account}** — {r.error}")
         out.append("")
 
@@ -112,9 +127,18 @@ def toast_lines(results: list[FetchResult], rows: list[sqlite3.Row]) -> list[str
     failed = [r for r in results if not r.ok]
     unread_new = sum(1 for row in rows if not row["is_read"])
 
+    needs_auth = [r for r in failed if r.needs_auth]
+
     first = f"{total_new} yeni mesaj, {unread_new} okunmamış"
     if not total_new:
         first = "Yeni mesaj yok"
+
+    # Yetki düşen hesap varsa ikinci satırı o kapar: bildirimde sadece iki satır
+    # yer var ve "hangi hesap kaç mail getirdi" bilgisi, o hesabın hiç mail
+    # getiremiyor oluşunun yanında önemsiz.
+    if needs_auth:
+        names = ", ".join(r.account for r in needs_auth[:3])
+        return [first, f"🔑 Yetkilendirme gerekiyor: {names}"]
 
     counts: dict[str, int] = {}
     for row in rows:

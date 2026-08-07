@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from .config import Account, ConfigError, DEFAULT_DB
 from .sources import Source, build_source
-from .sources.base import SourceError
+from .sources.base import AuthExpiredError, SourceError
 from .store import Store
 
 DEFAULT_REFRESH_DAYS = 14
@@ -21,6 +21,9 @@ class FetchResult:
     new_count: int = 0
     total_count: int = 0
     error: str = ""
+    # Hata insan müdahalesi istiyor mu (token düştü / şifre geçersiz). Geçici ağ
+    # hatasından ayrı raporlanır; bkz. AuthExpiredError.
+    needs_auth: bool = False
 
 
 def fetch_all(
@@ -44,7 +47,12 @@ def fetch_all(
             new_count = store.save(msgs)
         except (SourceError, ConfigError) as exc:
             store.close()
-            return FetchResult(account.name, False, error=str(exc))
+            return FetchResult(
+                account.name,
+                False,
+                error=str(exc),
+                needs_auth=isinstance(exc, AuthExpiredError),
+            )
         except Exception as exc:  # beklenmeyen hatalar da hesabı düşürmesin
             store.close()
             return FetchResult(account.name, False, error=f"beklenmeyen hata: {exc}")

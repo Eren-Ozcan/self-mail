@@ -8,6 +8,7 @@ Kullanım:
     python -m mailfetch fetch --reset --account hotmail   # o hesabı baştan tara
     python -m mailfetch list --unread --limit 20
     python -m mailfetch search "invoice" --account work
+    python -m mailfetch body 412                   # o mesajın tam gövdesini çeker
     python -m mailfetch stats
 """
 
@@ -30,18 +31,42 @@ from .store import Store
 
 def _fetch_logger() -> logging.Logger:
     """File logger for `fetch` runs — independent of shell output redirection,
-    so a scheduled/cron run's results are queryable even if stdout was dropped."""
+    so a scheduled/cron run's results are queryable even if stdout was dropped.
+
+    Log dosyası açılamazsa çekim yine de sürer. Windows'ta üst üste binen iki
+    çalıştırmada ikincisi log dosyasını açamayıp PermissionError ile ölüyordu:
+    tek bir mail bile çekilmeden, sırf günlük tutulamadığı için. Günlük yardımcı
+    bir çıktıdır, işin kendisini iptal ettirmemeli."""
     logger = logging.getLogger("mailfetch.fetch")
     if not logger.handlers:
         logger.setLevel(logging.INFO)
-        handler = logging.FileHandler(LOG_FILE, encoding="utf-8")
-        handler.setFormatter(logging.Formatter("%(asctime)s %(message)s", datefmt="%Y-%m-%d %H:%M:%S"))
+        try:
+            handler: logging.Handler = logging.FileHandler(LOG_FILE, encoding="utf-8")
+            handler.setFormatter(
+                logging.Formatter("%(asctime)s %(message)s", datefmt="%Y-%m-%d %H:%M:%S")
+            )
+        except OSError as exc:
+            print(
+                f"[UYARI] Günlük dosyası açılamadı ({exc}); çekim günlüksüz sürüyor.",
+                file=sys.stderr,
+            )
+            handler = logging.NullHandler()
         logger.addHandler(handler)
     return logger
 
 
 def _print_err(msg: str) -> None:
     print(f"HATA: {msg}", file=sys.stderr)
+
+
+def _result_line(r) -> str:
+    """Çalıştırma sonucunun tek satırlık özeti. Yetki düşmesi ayrı etiketle
+    yazılır ki `[FAIL]` yığını içinde 'bu kendiliğinden düzelmez' olan tek
+    satır göze çarpsın."""
+    if r.ok:
+        return f"[OK]   {r.account:<12} {r.new_count} yeni / {r.total_count} çekildi"
+    tag = "[YETKİ]" if r.needs_auth else "[FAIL] "
+    return f"{tag}{r.account:<12} {r.error}"
 
 
 def cmd_check(args: argparse.Namespace) -> int:
@@ -115,10 +140,9 @@ def cmd_fetch(args: argparse.Namespace) -> int:
     for r in results:
         if r.ok:
             total_new += r.new_count
-            line = f"[OK]   {r.account:<12} {r.new_count} yeni / {r.total_count} çekildi"
         else:
             ok_all = False
-            line = f"[FAIL] {r.account:<12} {r.error}"
+        line = _result_line(r)
         print(line)
         logger.info(line)
     summary = f"Toplam yeni mesaj: {total_new}"
@@ -159,11 +183,7 @@ def cmd_daily(args: argparse.Namespace) -> int:
 
     logger = _fetch_logger()
     for r in results:
-        line = (
-            f"[OK]   {r.account:<12} {r.new_count} yeni / {r.total_count} çekildi"
-            if r.ok
-            else f"[FAIL] {r.account:<12} {r.error}"
-        )
+        line = _result_line(r)
         print(line)
         logger.info(line)
 
@@ -210,7 +230,7 @@ def cmd_list(args: argparse.Namespace) -> int:
         flag = " " if row["is_read"] else "*"
         att = "📎" if row["has_attachments"] else "  "
         print(
-            f"{flag}{att} {row['date_utc'][:19]:<19} [{row['account']:<10}] "
+            f"{row['id']:>6} {flag}{att} {row['date_utc'][:19]:<19} [{row['account']:<10}] "
             f"{row['from_addr']:<30} {row['subject'][:60]}"
         )
     return 0
@@ -233,9 +253,59 @@ def cmd_search(args: argparse.Namespace) -> int:
         print("(sonuç yok)")
         return 0
     for row in rows:
-        print(f"{row['date_utc'][:19]:<19} [{row['account']:<10}] {row['from_addr']:<30} {row['subject'][:60]}")
+        print(
+            f"{row['id']:>6} {row['date_utc'][:19]:<19} [{row['account']:<10}] "
+            f"{row['from_addr']:<30} {row['subject'][:60]}"
+        )
         if row["snippet"]:
-            print(f"    {row['snippet'][:120]}")
+            print(f"       {row['snippet'][:120]}")
+    return 0
+
+
+def cmd_body(args: argparse.Namespace) -> int:
+    """Bir mesajın tam gövdesini kaynaktan çeker.
+
+    Veritabanı sadece ~300 karakterlik snippet tuttuğu için gövde yerelde yok;
+    satırdaki hesap + source_uid ile ilgili kaynağa geri dönülür."""
+    with Store(DEFAULT_DB) as store:
+        row = store.get_message(args.id)
+        if row is None:
+            _print_err(f"{args.id} numaralı mesaj yerel veritabanında yok.")
+            return 1
+        if not row["source_uid"]:
+            _print_err(
+                f"{args.id} numaralı mesajın kaynak kimliği kayıtlı değil, gövdesi çekilemiyor."
+            )
+            return 1
+        try:
+            accounts = select_accounts([row["account"]])
+        except ConfigError as exc:
+            _print_err(f"{exc} (mesaj '{row['account']}' hesabına ait)")
+            return 1
+
+        source = build_source(accounts[0], store)
+        try:
+            body = source.fetch_body(row["source_uid"])
+        except (SourceError, ConfigError) as exc:
+            _print_err(str(exc))
+            return 1
+        except NotImplementedError:
+            _print_err(f"'{accounts[0].type}' hesap tipi gövde çekmeyi desteklemiyor.")
+            return 1
+
+    if args.json:
+        print(json.dumps({**dict(row), "body": body}, ensure_ascii=False, indent=2))
+        return 0
+
+    print(f"Hesap  : {row['account']}")
+    print(f"Tarih  : {row['date_utc']}")
+    print(f"Kimden : {row['from_name']} <{row['from_addr']}>")
+    print(f"Kime   : {row['to_addrs']}")
+    print(f"Konu   : {row['subject']}")
+    if row["deleted_at"]:
+        print("Not    : bu mesaj yerelde silinmiş olarak işaretli")
+    print("-" * 72)
+    print(body or "(gövde boş)")
     return 0
 
 
@@ -323,6 +393,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_search.add_argument("--json", action="store_true", help="JSON çıktısı (boru hattına vermek için)")
     p_search.add_argument("--limit", type=int, default=30)
     p_search.set_defaults(func=cmd_search)
+
+    p_body = sub.add_parser(
+        "body", help="Bir mesajın tam gövdesini kaynaktan çeker (list/search çıktısındaki # numarası)"
+    )
+    p_body.add_argument("id", type=int, help="Mesaj numarası (list/search çıktısındaki #)")
+    p_body.add_argument("--json", action="store_true", help="JSON çıktısı (gövde dâhil)")
+    p_body.set_defaults(func=cmd_body)
 
     p_stats = sub.add_parser("stats", help="Hesap başına özet sayaçlar")
     p_stats.add_argument("--json", action="store_true", help="JSON çıktısı (boru hattına vermek için)")

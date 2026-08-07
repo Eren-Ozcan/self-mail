@@ -11,10 +11,30 @@ from ..store import Store
 
 _WS = re.compile(r"\s+")
 _TAG = re.compile(r"<[^>]+>")
+_DROPPED = re.compile(r"(?is)<(script|style|head)[^>]*>.*?</\1\s*>")
+# Blok sınırları önce işaretlenir, sonra tek seferde satır sonuna çevrilir:
+# açılış ve kapanış etiketi yan yana geldiğinde (</li><li>) iki ayrı satır sonu
+# üretilmesin diye. PARA bir boş satır, LINE tek satır sonu demek.
+_PARA_MARK, _LINE_MARK = "\x01", "\x00"
+_PARA_TAG = re.compile(r"(?i)</?(p|h[1-6]|blockquote|table)\b[^>]*>")
+_LINE_TAG = re.compile(r"(?i)<br\s*/?>|</?(div|tr|li|ul|ol)\b[^>]*>")
+_MARK_RUN = re.compile(r"[\x00\x01\s]*[\x00\x01][\x00\x01\s]*")
+_SPACES = re.compile(r"[^\S\n]+")
+_BLANK_RUN = re.compile(r"\n{3,}")
 
 
 class SourceError(Exception):
     """Kullanıcıya gösterilebilir kaynak hatası (kimlik, ağ, kota...)."""
+
+
+class AuthExpiredError(SourceError):
+    """Yetki düştü: token'ın süresi doldu ya da uygulama şifresi geçersiz.
+
+    Ağ/kota hatalarından ayrı tutulur çünkü çözümü bekleyip tekrar denemek
+    değil, insanın müdahale etmesidir. Digest ve bildirim bu ayrımı kullanıp
+    sorunu bir `[FAIL]` satırının içine gömmek yerine öne çıkarır — hotmail'in
+    Graph yetkisi periyodik olarak düşüyor ve fark edilmezse günlerce mail
+    çekilmeden kalınıyor."""
 
 
 class Source:
@@ -46,6 +66,13 @@ class Source:
         """Etkileşimli yetkilendirme gerektiren kaynaklar için. Varsayılan: gereksiz."""
         return "bu hesap tipi ayrı yetkilendirme istemiyor"
 
+    def fetch_body(self, source_uid: str) -> str:
+        """Tek bir mesajın tam gövdesini sunucudan çeker (düz metin olarak).
+
+        Gövde veritabanında saklanmıyor — `snippet` sütunu ilk ~300 karakteri
+        tutuyor — bu yüzden tam metin istendiğinde kaynağa geri dönülür."""
+        raise NotImplementedError
+
     def refresh_flags(self, days: int) -> int:
         """Refreshes is_read for messages received in the last `days` days and
         tombstones any locally-stored message in that window no longer present
@@ -69,6 +96,32 @@ def html_to_text(html: str, limit: int = 300) -> str:
 
     text = _TAG.sub(" ", html or "")
     return clean_text(html_mod.unescape(text), limit)
+
+
+def html_to_body_text(html: str) -> str:
+    """HTML gövdeyi okunabilir düz metne çevirir — uzunluk sınırı yok.
+
+    html_to_text() snippet içindir: her boşluk dizisini (satır sonları dâhil)
+    tek boşluğa indirir ve keser. Tam gövdede bunun tersi gerekir; aksi hâlde
+    uzun bir mail tek satır hâlinde okunamaz biçimde gelir. Bu yüzden blok
+    etiketleri satır sonuna çevrilir, script/style içerikleri tamamen atılır.
+
+    Paragraf (<p>, başlık, alıntı) boş satırla ayrılır; <br> ve satır başına bir
+    <div> üreten posta istemcileri tek satır sonu alır — hepsine boş satır
+    verilseydi bu tarz mailler baştan sona çift aralıklı çıkardı."""
+    import html as html_mod
+
+    text = _DROPPED.sub(" ", html or "")
+    text = _PARA_TAG.sub(_PARA_MARK, text)
+    text = _LINE_TAG.sub(_LINE_MARK, text)
+    text = _TAG.sub("", text)
+    text = html_mod.unescape(text)
+    text = _SPACES.sub(" ", text)
+    text = _MARK_RUN.sub(
+        lambda m: "\n\n" if _PARA_MARK in m.group(0) else "\n", text
+    )
+    text = "\n".join(line.strip() for line in text.splitlines())
+    return _BLANK_RUN.sub("\n\n", text).strip()
 
 
 def to_utc_iso(dt: datetime | None) -> str:

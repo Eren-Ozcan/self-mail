@@ -26,7 +26,14 @@ def _parse_dt(value: str) -> datetime | None:
         return None
 
 from ..models import Message
-from .base import Source, SourceError, clean_text, html_to_text
+from .base import (
+    AuthExpiredError,
+    Source,
+    SourceError,
+    clean_text,
+    html_to_body_text,
+    html_to_text,
+)
 
 GRAPH_ROOT = "https://graph.microsoft.com/v1.0"
 AUTHORITY = "https://login.microsoftonline.com/consumers"
@@ -98,7 +105,7 @@ class GraphSource(Source):
                 detail = result.get("error_description") or result.get("error") or str(result)
             else:
                 detail = "sessiz yenileme sonuç döndürmedi"
-            raise SourceError(
+            raise AuthExpiredError(
                 f"Bu hesap için geçerli token alınamadı ({detail.splitlines()[0][:200]}). "
                 f"Yeniden yetkilendir: `python -m mailfetch auth {self.name}`"
             )
@@ -168,7 +175,10 @@ class GraphSource(Source):
             r = requests.get(url, headers=headers, params=params, timeout=30)
             params = None  # sonraki sayfalar @odata.nextLink içinde zaten kodlu
             if r.status_code == 401:
-                raise SourceError("Token reddedildi/süresi doldu. Yeniden yetkilendir.")
+                raise AuthExpiredError(
+                f"Token reddedildi/süresi doldu. "
+                f"Yeniden yetkilendir: `python -m mailfetch auth {self.name}`"
+            )
             if r.status_code == 429:
                 raise SourceError("Graph API kotası aşıldı (429). Birazdan tekrar dene.")
             if r.status_code != 200:
@@ -198,6 +208,32 @@ class GraphSource(Source):
             self.name, "last_sync", datetime.now(timezone.utc).isoformat(timespec="seconds")
         )
         return messages
+
+    def fetch_body(self, source_uid: str) -> str:
+        token = self._access_token()
+        r = requests.get(
+            f"{GRAPH_ROOT}/me/messages/{source_uid}",
+            headers={"Authorization": f"Bearer {token}"},
+            params={"$select": "body"},
+            timeout=30,
+        )
+        if r.status_code == 404:
+            raise SourceError(
+                "Mesaj sunucuda bulunamadı — silinmiş ya da taşınmış olabilir."
+            )
+        if r.status_code == 401:
+            raise AuthExpiredError(
+                f"Token reddedildi/süresi doldu. "
+                f"Yeniden yetkilendir: `python -m mailfetch auth {self.name}`"
+            )
+        if r.status_code != 200:
+            raise SourceError(f"Graph gövde çağrısı başarısız ({r.status_code}): {r.text[:200]}")
+
+        body = r.json().get("body") or {}
+        content = body.get("content") or ""
+        if (body.get("contentType") or "").lower() == "html":
+            return html_to_body_text(content)
+        return content.strip()
 
     def refresh_flags(self, days: int) -> int:
         token = self._access_token()

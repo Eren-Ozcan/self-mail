@@ -22,7 +22,15 @@ from email.message import Message as EmailMessage
 from email.utils import getaddresses, parsedate_to_datetime
 
 from ..models import Message
-from .base import Source, SourceError, clean_text, html_to_text, to_utc_iso
+from .base import (
+    AuthExpiredError,
+    Source,
+    SourceError,
+    clean_text,
+    html_to_body_text,
+    html_to_text,
+    to_utc_iso,
+)
 
 _UID_RE = re.compile(rb"UID\s+(\d+)")
 _FLAGS_RE = re.compile(rb"FLAGS\s+\(([^)]*)\)")
@@ -64,7 +72,7 @@ class GmailIMAPSource(Source):
         try:
             conn.login(self.account.email, password)
         except imaplib.IMAP4.error as exc:
-            raise SourceError(
+            raise AuthExpiredError(
                 f"Giriş reddedildi ({exc}). Kontrol et: 2 Adımlı Doğrulama açık mı, "
                 f"uygulama şifresi bu hesaba mı ait, IMAP Gmail ayarlarından etkin mi."
             ) from exc
@@ -134,15 +142,50 @@ class GmailIMAPSource(Source):
                 uids = uids[:limit]
             if not uids:
                 self.store.set_state(self.name, "uidvalidity", uidvalidity)
+                self._mark_synced()
                 return []
 
             messages = self._fetch_uids(conn, uids)
             self.store.set_state(self.name, "uidvalidity", uidvalidity)
             self.store.set_state(self.name, "last_uid", str(max(int(u) for u in uids)))
-            self.store.set_state(
-                self.name, "last_sync", datetime.now(timezone.utc).isoformat(timespec="seconds")
-            )
+            self._mark_synced()
             return messages
+        finally:
+            self._logout(conn)
+
+    def _mark_synced(self) -> None:
+        """last_sync'i her başarılı taramada yazar — yeni mesaj çıkmasa bile.
+
+        Önceden yalnızca mesaj bulunduğunda yazılıyordu, bu yüzden sessiz bir
+        hesap sorunsuz taranıyorken 'günlerdir senkron olmamış' gibi görünüyordu;
+        arıza ararken yanlış yere bakmaya yol açan tek işaret buydu."""
+        self.store.set_state(
+            self.name, "last_sync", datetime.now(timezone.utc).isoformat(timespec="seconds")
+        )
+
+    def fetch_body(self, source_uid: str) -> str:
+        conn = self._connect()
+        try:
+            typ, _ = conn.select(_quote(self.account.folder), readonly=True)
+            if typ != "OK":
+                raise SourceError(f"Klasör açılamadı: '{self.account.folder}'")
+            typ, data = conn.uid("fetch", str(source_uid), "(BODY.PEEK[])")
+            if typ != "OK":
+                raise SourceError(f"IMAP fetch başarısız: {data}")
+            raw = next(
+                (item[1] for item in data or [] if isinstance(item, tuple) and len(item) > 1),
+                None,
+            )
+            if raw is None:
+                raise SourceError(
+                    f"UID {source_uid} '{self.account.folder}' içinde bulunamadı — "
+                    f"mesaj silinmiş ya da başka klasöre taşınmış olabilir."
+                )
+            try:
+                parsed = email.message_from_bytes(raw)
+            except Exception as exc:
+                raise SourceError(f"Mesaj ayrıştırılamadı: {exc}") from exc
+            return self._body_text(parsed)
         finally:
             self._logout(conn)
 
@@ -260,8 +303,9 @@ class GmailIMAPSource(Source):
         )
 
     @staticmethod
-    def _snippet(mail: EmailMessage) -> str:
-        html_fallback = ""
+    def _text_parts(mail: EmailMessage) -> tuple[str, str]:
+        """(ilk text/plain, ilk text/html) — ikisi de yoksa boş dizeler."""
+        plain, html_part = "", ""
         for part in mail.walk():
             if part.get_content_maintype() != "text":
                 continue
@@ -275,11 +319,28 @@ class GmailIMAPSource(Source):
                 text = payload.decode(charset, errors="replace")
             except Exception:
                 continue
-            if part.get_content_subtype() == "plain":
-                return clean_text(text)
-            if not html_fallback and part.get_content_subtype() == "html":
-                html_fallback = text
-        return html_to_text(html_fallback) if html_fallback else ""
+            subtype = part.get_content_subtype()
+            if subtype == "plain" and not plain:
+                plain = text
+            elif subtype == "html" and not html_part:
+                html_part = text
+            if plain and html_part:
+                break
+        return plain, html_part
+
+    @classmethod
+    def _snippet(cls, mail: EmailMessage) -> str:
+        plain, html_part = cls._text_parts(mail)
+        if plain:
+            return clean_text(plain)
+        return html_to_text(html_part) if html_part else ""
+
+    @classmethod
+    def _body_text(cls, mail: EmailMessage) -> str:
+        plain, html_part = cls._text_parts(mail)
+        if plain:
+            return plain.strip()
+        return html_to_body_text(html_part) if html_part else ""
 
     @staticmethod
     def _has_attachments(mail: EmailMessage) -> bool:

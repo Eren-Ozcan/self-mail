@@ -239,6 +239,13 @@ class Store:
         params.append(limit)
         return self.conn.execute(" ".join(sql), params).fetchall()
 
+    def get_message(self, message_id: int) -> sqlite3.Row | None:
+        """Tek mesajı satır kimliğiyle getirir. Silinmiş (tombstone) satırlar da
+        döner — gövdesi hâlâ sunucuda olabilir, karar çağırana bırakılır."""
+        return self.conn.execute(
+            "SELECT * FROM messages WHERE id = ?", (message_id,)
+        ).fetchone()
+
     def stats(self) -> list[sqlite3.Row]:
         return self.conn.execute(
             """

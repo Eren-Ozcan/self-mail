@@ -128,3 +128,25 @@ def test_since_days_used_when_no_incremental_state(tmp_path, account, monkeypatc
     assert "[UYARI]" not in captured.err
     assert len(msgs) == 1
     store.close()
+
+
+def test_search_applies_since_days_zero_instead_of_all(tmp_path, account, monkeypatch):
+    """since_days=0 ("bugünden itibaren") is falsy in Python — must still build
+    a SINCE search, not silently fall through to ALL like an unset since_days."""
+    fake_conn = FakeIMAP({})
+    calls: list[tuple] = []
+    orig_uid = fake_conn.uid
+
+    def spy_uid(command, *args):
+        if command == "search":
+            calls.append(args)
+        return orig_uid(command, *args)
+
+    monkeypatch.setattr(fake_conn, "uid", spy_uid)
+    store = Store(tmp_path / "mail.db")
+    source = _source(account, store, fake_conn, monkeypatch)
+
+    source._search(fake_conn, last_uid=0, since_days=0)
+
+    assert calls[0][1] == "SINCE"
+    store.close()

@@ -75,3 +75,23 @@ def test_fetch_returns_messages_tagged_with_account_and_folder(tmp_path, account
     assert {m.folder for m in messages} == {"inbox"}
     assert store.get_state("test", "last_datetime") == "2026-08-06T10:00:00.1234567+00:00"
     store.close()
+
+
+def test_fetch_applies_since_days_zero_instead_of_all(tmp_path, account, monkeypatch):
+    """since_days=0 ("bugünden itibaren") is falsy in Python — must still add a
+    $filter, not silently behave like an unset since_days (which fetches everything)."""
+    seen_params: list[dict] = []
+
+    def fake_get(url, headers=None, params=None, timeout=None):
+        if params is not None:
+            seen_params.append(params)
+        return FakeResponse(200, {"value": []})
+
+    store = Store(tmp_path / "mail.db")
+    source = _source(account, store, monkeypatch)
+    monkeypatch.setattr("mailfetch.sources.graph.requests.get", fake_get)
+
+    source.fetch(since_days=0)
+
+    assert "$filter" in seen_params[0]
+    store.close()

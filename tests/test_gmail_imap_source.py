@@ -130,6 +130,40 @@ def test_since_days_used_when_no_incremental_state(tmp_path, account, monkeypatc
     store.close()
 
 
+def test_refresh_flags_parses_seen_flags_correctly(tmp_path, account, monkeypatch):
+    """Exercises _UID_RE/_FLAGS_RE directly: refresh_flags() must hand Store.reconcile
+    a {uid: is_read} mapping that matches the raw IMAP FLAGS response."""
+
+    class FlagsIMAP(FakeIMAP):
+        def uid(self, command, *args):
+            if command == "search":
+                return "OK", [b"1 2"]
+            if command == "fetch":
+                return "OK", [
+                    b"1 (UID 1 FLAGS (\\Seen))",
+                    b"2 (UID 2 FLAGS ())",
+                ]
+            return super().uid(command, *args)
+
+    fake = FlagsIMAP({})
+    store = Store(tmp_path / "mail.db")
+    source = _source(account, store, fake, monkeypatch)
+
+    captured: dict = {}
+    orig_reconcile = store.reconcile
+
+    def spy_reconcile(acct, days, seen):
+        captured["seen"] = seen
+        return orig_reconcile(acct, days, seen)
+
+    monkeypatch.setattr(store, "reconcile", spy_reconcile)
+
+    source.refresh_flags(14)
+
+    assert captured["seen"] == {"1": True, "2": False}
+    store.close()
+
+
 def test_search_applies_since_days_zero_instead_of_all(tmp_path, account, monkeypatch):
     """since_days=0 ("bugünden itibaren") is falsy in Python — must still build
     a SINCE search, not silently fall through to ALL like an unset since_days."""

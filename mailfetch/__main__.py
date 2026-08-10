@@ -6,10 +6,12 @@ Kullanım:
     python -m mailfetch fetch                     # tüm etkin hesapları artımlı çek
     python -m mailfetch fetch --account personal --since-days 7
     python -m mailfetch fetch --reset --account hotmail   # o hesabı baştan tara
+    python -m mailfetch daily                      # çek + digest yaz + bildirim
     python -m mailfetch list --unread --limit 20
     python -m mailfetch search "invoice" --account work
     python -m mailfetch body 412                   # o mesajın tam gövdesini çeker
     python -m mailfetch stats
+    python -m mailfetch purge old-account           # hesabın yerel geçmişini kalıcı siler
 """
 
 from __future__ import annotations

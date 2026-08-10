@@ -60,13 +60,14 @@ def _imap_date(days_ago: int) -> str:
 class GmailIMAPSource(Source):
     HOST = "imap.gmail.com"
     PORT = 993
+    TIMEOUT = 30
 
     # --- bağlantı ------------------------------------------------------
 
     def _connect(self) -> imaplib.IMAP4_SSL:
         password = self.account.secret.replace(" ", "")
         try:
-            conn = imaplib.IMAP4_SSL(self.HOST, self.PORT, timeout=30)
+            conn = imaplib.IMAP4_SSL(self.HOST, self.PORT, timeout=self.TIMEOUT)
         except (OSError, socket.error) as exc:
             raise SourceError(f"IMAP sunucusuna bağlanılamadı: {exc}") from exc
         try:

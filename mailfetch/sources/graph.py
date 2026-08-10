@@ -228,6 +228,8 @@ class GraphSource(Source):
                 f"Token reddedildi/süresi doldu. "
                 f"Yeniden yetkilendir: `python -m mailfetch auth {self.name}`"
             )
+        if r.status_code == 429:
+            raise SourceError("Graph API kotası aşıldı (429). Birazdan tekrar dene.")
         if r.status_code != 200:
             raise SourceError(f"Graph gövde çağrısı başarısız ({r.status_code}): {r.text[:200]}")
 

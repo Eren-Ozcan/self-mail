@@ -119,7 +119,7 @@ class GraphSource(Source):
             f"{GRAPH_ROOT}/me/mailFolders/{self.account.folder}",
             headers={"Authorization": f"Bearer {token}"},
             params={"$select": "displayName,totalItemCount"},
-            timeout=20,
+            timeout=30,
         )
         if r.status_code != 200:
             raise SourceError(

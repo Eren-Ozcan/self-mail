@@ -22,7 +22,6 @@ dist/
 
 # çalışma zamanı logları
 *.log
-fetch.log
 
 # günlük özetler — mail konuları/göndericileri içerir, commit edilmez
 digests/

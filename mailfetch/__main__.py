@@ -347,7 +347,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_check.set_defaults(func=cmd_check)
 
     p_auth = sub.add_parser("auth", help="Graph hesabı için device-code yetkilendirmesi başlatır")
-    p_auth.add_argument("account", help="accounts.json'daki hesap adı (örn. hotmail)")
+    p_auth.add_argument(
+        "account",
+        help="accounts.json'daki hesap adı (örn. hotmail) — sadece 'graph' tipi hesaplar için",
+    )
     p_auth.set_defaults(func=cmd_auth)
 
     p_fetch = sub.add_parser("fetch", help="Yeni mesajları çekip yerel veritabanına yazar")

@@ -25,9 +25,10 @@ from .base import (
 
 
 def _parse_dt(value: str) -> datetime | None:
-    """Parses a Graph receivedDateTime-style ISO string for correct chronological
-    comparison — comparing the raw strings breaks when fractional-second precision
-    varies between responses (Graph sometimes returns 7-digit fractions)."""
+    """Graph'ın receivedDateTime biçimindeki ISO dizesini doğru kronolojik
+    kıyaslama için ayrıştırır — ham dizeleri karşılaştırmak, kesirli saniye
+    hassasiyeti yanıttan yanıta değiştiğinde (Graph bazen 7 haneli kesir
+    döndürür) yanlış sonuç verir."""
     if not value:
         return None
     try:

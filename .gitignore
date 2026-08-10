@@ -3,6 +3,9 @@
 accounts.json
 .tokens/
 *.db
+*.db-wal
+*.db-shm
+*.db-journal
 *.sqlite3
 
 # python

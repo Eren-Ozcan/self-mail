@@ -1,7 +1,7 @@
 [project]
 name = "mailfetch"
 version = "0.1.0"
-description = "Coklu hesapli mail cekici (Gmail IMAP + Microsoft Graph OAuth)"
+description = "Çok hesaplı mail çekici (Gmail IMAP + Microsoft Graph OAuth)"
 requires-python = ">=3.11"
 dependencies = [
     "requests>=2.31",

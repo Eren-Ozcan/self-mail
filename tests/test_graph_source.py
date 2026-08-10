@@ -77,6 +77,37 @@ def test_fetch_returns_messages_tagged_with_account_and_folder(tmp_path, account
     store.close()
 
 
+def test_refresh_flags_follows_pagination(tmp_path, account, monkeypatch):
+    """@odata.nextLink paging must be fully consumed and merged into one seen map
+    before Store.reconcile() is called — not just the first page."""
+    page1 = {"value": [{"id": "a", "isRead": True}], "@odata.nextLink": "https://graph/page2"}
+    page2 = {"value": [{"id": "b", "isRead": False}]}
+    calls: list[str] = []
+
+    def fake_get(url, headers=None, params=None, timeout=None):
+        calls.append(url)
+        return FakeResponse(200, page1 if len(calls) == 1 else page2)
+
+    store = Store(tmp_path / "mail.db")
+    source = _source(account, store, monkeypatch)
+    monkeypatch.setattr("mailfetch.sources.graph.requests.get", fake_get)
+
+    captured: dict = {}
+    orig_reconcile = store.reconcile
+
+    def spy_reconcile(acct, days, seen):
+        captured["seen"] = seen
+        return orig_reconcile(acct, days, seen)
+
+    monkeypatch.setattr(store, "reconcile", spy_reconcile)
+
+    source.refresh_flags(14)
+
+    assert len(calls) == 2
+    assert captured["seen"] == {"a": True, "b": False}
+    store.close()
+
+
 def test_fetch_applies_since_days_zero_instead_of_all(tmp_path, account, monkeypatch):
     """since_days=0 ("bugünden itibaren") is falsy in Python — must still add a
     $filter, not silently behave like an unset since_days (which fetches everything)."""

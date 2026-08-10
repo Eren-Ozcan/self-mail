@@ -30,6 +30,8 @@ from .sources import build_source
 from .sources.base import SourceError
 from .store import Store
 
+MAX_WORKERS = 6
+
 
 def _fetch_logger() -> logging.Logger:
     """File logger for `fetch` runs — independent of shell output redirection,
@@ -133,7 +135,7 @@ def cmd_fetch(args: argparse.Namespace) -> int:
         reset=args.reset,
         refresh=not args.no_refresh,
         db_path=DEFAULT_DB,
-        max_workers=min(len(accounts), 6),
+        max_workers=min(len(accounts), MAX_WORKERS),
     )
 
     logger = _fetch_logger()
@@ -170,7 +172,7 @@ def cmd_daily(args: argparse.Namespace) -> int:
         accounts,
         refresh=not args.no_refresh,
         db_path=DEFAULT_DB,
-        max_workers=min(len(accounts), 6),
+        max_workers=min(len(accounts), MAX_WORKERS),
     )
     finished_at = datetime.now(timezone.utc)
 

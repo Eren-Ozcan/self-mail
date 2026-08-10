@@ -147,7 +147,7 @@ class GraphSource(Source):
             "bodyPreview,isRead,hasAttachments",
             "$orderby": "receivedDateTime desc",
         }
-        if since_days and last_datetime:
+        if since_days is not None and last_datetime:
             print(
                 f"[UYARI] {self.name}: --since-days yok sayıldı (artımlı durum mevcut). "
                 f"Baştan taramak için --reset kullan.",
@@ -160,7 +160,7 @@ class GraphSource(Source):
             # contiguous prefix of the backlog instead of the newest N — see the
             # matching Gmail fix for why "newest N" leaves a permanent gap.
             params["$orderby"] = "receivedDateTime asc"
-        elif since_days:
+        elif since_days is not None:
             since = (
                 datetime.now(timezone.utc).replace(microsecond=0)
                 - timedelta(days=since_days)

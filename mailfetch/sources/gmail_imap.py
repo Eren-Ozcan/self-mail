@@ -126,7 +126,7 @@ class GmailIMAPSource(Source):
             if reset or (stored_validity and stored_validity != uidvalidity):
                 last_uid = 0
 
-            if since_days and last_uid:
+            if since_days is not None and last_uid:
                 print(
                     f"[UYARI] {self.name}: --since-days yok sayıldı (artımlı durum mevcut). "
                     f"Baştan taramak için --reset kullan.",
@@ -232,7 +232,7 @@ class GmailIMAPSource(Source):
     def _search(self, conn: imaplib.IMAP4_SSL, last_uid: int, since_days: int | None) -> list[bytes]:
         if last_uid:
             criteria = ("UID", f"{last_uid + 1}:*")
-        elif since_days:
+        elif since_days is not None:
             criteria = ("SINCE", _imap_date(since_days))
         else:
             criteria = ("ALL",)

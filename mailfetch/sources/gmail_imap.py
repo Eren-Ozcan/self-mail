@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import email
 import imaplib
+import logging
 import re
 import socket
 import sys
@@ -38,6 +39,8 @@ _FLAGS_RE = re.compile(rb"FLAGS\s+\(([^)]*)\)")
 BATCH = 50
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
+_log = logging.getLogger(__name__)
+
 
 def _decode_header(value: str | None) -> str:
     if not value:
@@ -45,6 +48,9 @@ def _decode_header(value: str | None) -> str:
     try:
         return clean_text(str(make_header(decode_header(value))), limit=500)
     except Exception:
+        # Mis-encoded Subject/From header (rare). Fall back to the raw value —
+        # but log it, otherwise a garbled header is silently impossible to diagnose.
+        _log.debug("header ayrıştırılamadı, ham değere düşülüyor: %r", value)
         return clean_text(value, limit=500)
 
 

@@ -3,6 +3,7 @@ argparse ayrıştırmasını atlayıp Namespace'i elle kurar."""
 from __future__ import annotations
 
 import argparse
+import json
 
 from mailfetch import __main__ as cli
 from mailfetch.models import Message
@@ -43,3 +44,32 @@ def test_cmd_purge_reports_zero_for_unknown_account(tmp_path, monkeypatch, capsy
 
     assert code == 0
     assert "0 mesaj kalıcı olarak silindi" in capsys.readouterr().out
+
+
+def test_cmd_stats_json_output_is_valid_json(tmp_path, monkeypatch, capsys):
+    db_path = tmp_path / "mail.db"
+    monkeypatch.setattr(cli, "DEFAULT_DB", db_path)
+    _seed(db_path)
+
+    code = cli.cmd_stats(argparse.Namespace(json=True))
+
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload[0]["account"] == "acct"
+    assert payload[0]["total"] == 1
+
+
+def test_cmd_list_json_output_is_valid_json(tmp_path, monkeypatch, capsys):
+    db_path = tmp_path / "mail.db"
+    monkeypatch.setattr(cli, "DEFAULT_DB", db_path)
+    _seed(db_path)
+
+    args = argparse.Namespace(
+        account=None, from_addr=None, subject=None, unread=False,
+        since=None, include_deleted=False, limit=30, json=True,
+    )
+    code = cli.cmd_list(args)
+
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload[0]["message_id"] == "<m1@x>"

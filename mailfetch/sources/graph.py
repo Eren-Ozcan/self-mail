@@ -256,6 +256,11 @@ class GraphSource(Source):
         while url:
             r = requests.get(url, headers=headers, params=params, timeout=30)
             params = None
+            if r.status_code == 401:
+                raise AuthExpiredError(
+                    f"Token reddedildi/süresi doldu. "
+                    f"Yeniden yetkilendir: `python -m mailfetch auth {self.name}`"
+                )
             if r.status_code != 200:
                 raise SourceError(
                     f"Graph flag tazeleme başarısız ({r.status_code}): {r.text[:200]}"

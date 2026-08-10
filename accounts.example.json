@@ -45,6 +45,15 @@
       "email": "hesap@hotmail.com",
       "client_id": "env:MS_CLIENT_ID",
       "folder": "inbox"
+    },
+    {
+      "_comment": "outlook_imap: sadece tüketici outlook.com/hotmail.com hesapları için IMAP + uygulama şifresi alternatifi (Graph/OAuth'a gerek yok). Örnek — kaldırmadıysan devre dışı bırak.",
+      "name": "outlook_imap_example",
+      "type": "outlook_imap",
+      "email": "hesap@outlook.com",
+      "password": "env:OUTLOOK_APP_PASSWORD",
+      "folder": "INBOX",
+      "enabled": false
     }
   ]
 }

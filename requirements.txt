@@ -1,2 +1,3 @@
+# Çalışma zamanı bağımlılıkları. Test için: pip install -e ".[dev]" (pytest'i ekler).
 requests>=2.31
 msal>=1.28

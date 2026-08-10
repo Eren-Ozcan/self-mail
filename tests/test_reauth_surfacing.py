@@ -54,6 +54,29 @@ class _NoopCache:
     has_state_changed = False
 
 
+def test_graph_refresh_flags_401_raises_auth_expired(tmp_path, monkeypatch):
+    """A token that dies mid-flight during the flag-refresh pass must surface as
+    AuthExpiredError too, not a plain SourceError buried among ordinary [FAIL]s."""
+    account = Account(
+        name="hotmail", type="graph", email="t@hotmail.com", folder="inbox",
+        raw={"client_id": "cid"},
+    )
+    source = GraphSource(account, Store(tmp_path / "mail.db"))
+    monkeypatch.setattr(source, "_access_token", lambda: "tok")
+
+    class FakeResponse:
+        status_code = 401
+        text = "Unauthorized"
+
+    monkeypatch.setattr(
+        "mailfetch.sources.graph.requests.get", lambda *a, **k: FakeResponse()
+    )
+
+    with pytest.raises(AuthExpiredError, match="mailfetch auth hotmail"):
+        source.refresh_flags(14)
+    source.store.close()
+
+
 def test_runner_flags_needs_auth(tmp_path, monkeypatch):
     account = Account(
         name="hotmail", type="graph", email="t@hotmail.com", folder="inbox",

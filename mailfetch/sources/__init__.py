@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ..config import Account
+from ..config import Account, ConfigError
 from .base import Source
 from .gmail_imap import GmailIMAPSource
 from .graph import GraphSource
@@ -18,7 +18,7 @@ SOURCES: dict[str, type[Source]] = {
 def build_source(account: Account, store) -> Source:
     cls = SOURCES.get(account.type)
     if cls is None:
-        raise ValueError(f"Bilinmeyen hesap tipi: {account.type}")
+        raise ConfigError(f"Bilinmeyen hesap tipi: {account.type}")
     return cls(account, store)
 
 

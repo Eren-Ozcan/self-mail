@@ -13,6 +13,16 @@ from datetime import datetime, timedelta, timezone
 import msal
 import requests
 
+from ..models import Message
+from .base import (
+    AuthExpiredError,
+    Source,
+    SourceError,
+    clean_text,
+    html_to_body_text,
+    html_to_text,
+)
+
 
 def _parse_dt(value: str) -> datetime | None:
     """Parses a Graph receivedDateTime-style ISO string for correct chronological
@@ -25,15 +35,6 @@ def _parse_dt(value: str) -> datetime | None:
     except ValueError:
         return None
 
-from ..models import Message
-from .base import (
-    AuthExpiredError,
-    Source,
-    SourceError,
-    clean_text,
-    html_to_body_text,
-    html_to_text,
-)
 
 GRAPH_ROOT = "https://graph.microsoft.com/v1.0"
 AUTHORITY = "https://login.microsoftonline.com/consumers"

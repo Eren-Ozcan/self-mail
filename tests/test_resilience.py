@@ -7,7 +7,9 @@ import logging
 import pytest
 
 from mailfetch.__main__ import _fetch_logger
-from mailfetch.config import Account
+from mailfetch.config import Account, ConfigError
+from mailfetch.runner import fetch_all
+from mailfetch.sources.base import AuthExpiredError, SourceError
 from mailfetch.sources.gmail_imap import GmailIMAPSource
 from mailfetch.store import Store
 
@@ -85,3 +87,60 @@ def test_last_sync_advances_on_later_run(tmp_path, account, monkeypatch):
     assert first is not None
     assert second > "2000-01-01T00:00:00+00:00"
     store.close()
+
+
+class _FlakyThenOkSource:
+    """First fetch() call raises, second succeeds — models a transient blip."""
+
+    def __init__(self, account, store):
+        self.account = account
+        self.calls = 0
+
+    def fetch(self, **kwargs):
+        self.calls += 1
+        if self.calls == 1:
+            raise SourceError("geçici ağ hatası")
+        return []
+
+    def refresh_flags(self, days):
+        return 0
+
+
+class _AlwaysAuthExpiredSource:
+    def __init__(self, account, store):
+        self.account = account
+        self.calls = 0
+
+    def fetch(self, **kwargs):
+        self.calls += 1
+        raise AuthExpiredError("token düştü")
+
+    def refresh_flags(self, days):
+        return 0
+
+
+def test_fetch_all_retries_once_on_transient_error(tmp_path, account, monkeypatch):
+    monkeypatch.setattr("mailfetch.runner.RETRY_DELAY_SECONDS", 0)
+    monkeypatch.setattr("mailfetch.runner.build_source", lambda acc, store: _FlakyThenOkSource(acc, store))
+
+    results = fetch_all([account], db_path=tmp_path / "mail.db", max_workers=1)
+
+    assert results[0].ok is True
+
+
+def test_fetch_all_does_not_retry_auth_expired(tmp_path, account, monkeypatch):
+    monkeypatch.setattr("mailfetch.runner.RETRY_DELAY_SECONDS", 0)
+    calls = []
+
+    def build(acc, store):
+        source = _AlwaysAuthExpiredSource(acc, store)
+        calls.append(source)
+        return source
+
+    monkeypatch.setattr("mailfetch.runner.build_source", build)
+
+    results = fetch_all([account], db_path=tmp_path / "mail.db", max_workers=1)
+
+    assert results[0].ok is False
+    assert results[0].needs_auth is True
+    assert calls[0].calls == 1  # no retry — permanent failure, single attempt

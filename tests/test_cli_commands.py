@@ -66,7 +66,7 @@ def test_cmd_list_json_output_is_valid_json(tmp_path, monkeypatch, capsys):
 
     args = argparse.Namespace(
         account=None, from_addr=None, subject=None, unread=False,
-        since=None, include_deleted=False, limit=30, json=True,
+        since=None, include_deleted=False, dedup=False, limit=30, json=True,
     )
     code = cli.cmd_list(args)
 

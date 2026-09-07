@@ -256,6 +256,7 @@ class Store:
         unread_only: bool = False,
         since: str | None = None,
         include_deleted: bool = False,
+        dedup: bool = False,
         limit: int = 50,
     ) -> list[sqlite3.Row]:
         # Free-text search (`text`) goes through the FTS5 index (covers subject +
@@ -288,6 +289,18 @@ class Store:
         if since:
             sql.append("AND date_utc >= ?")
             params.append(since)
+        if dedup:
+            # Same mail landing in more than one account (CC/forward) shows up
+            # as one row per account; keep only the most recently fetched copy
+            # so totals in `list`/`stats`-adjacent views aren't inflated. This
+            # is a display-time filter only — every account's own row still
+            # exists (is_read/folder are per-account and must stay intact).
+            sql.append(
+                "AND messages.fetched_at = ("
+                "SELECT MAX(m2.fetched_at) FROM messages m2 "
+                "WHERE m2.message_id = messages.message_id"
+                ")"
+            )
         sql.append("ORDER BY date_utc DESC LIMIT ?")
         params.append(limit)
         return self.conn.execute(" ".join(sql), params).fetchall()

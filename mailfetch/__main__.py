@@ -240,6 +240,7 @@ def cmd_list(args: argparse.Namespace) -> int:
             unread_only=args.unread,
             since=args.since,
             include_deleted=args.include_deleted,
+            dedup=args.dedup,
             limit=args.limit,
         )
     if args.json:
@@ -434,6 +435,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_list.add_argument(
         "--include-deleted", action="store_true",
         help="Sunucudan silinmiş/taşınmış (tazeleme geçişinde kaybolmuş) mailleri de göster",
+    )
+    p_list.add_argument(
+        "--dedup", action="store_true",
+        help="Aynı mail birden fazla hesaba düşmüşse (CC/forward) sadece en son çekileni göster",
     )
     p_list.add_argument("--json", action="store_true", help="JSON çıktısı (boru hattına vermek için)")
     p_list.add_argument("--limit", type=int, default=30)

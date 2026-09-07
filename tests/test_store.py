@@ -93,6 +93,29 @@ def test_text_search_finds_words_in_full_body_not_just_snippet(tmp_path):
     store.close()
 
 
+def test_dedup_keeps_only_most_recently_fetched_cross_account_copy(tmp_path):
+    """Same Message-ID landing in two accounts (CC/forward) — dedup should
+    collapse to one row without affecting the non-dedup default view."""
+    store = Store(tmp_path / "mail.db")
+    store.conn.execute(
+        "INSERT INTO messages (account, message_id, source_uid, date_utc, subject, fetched_at) "
+        "VALUES ('acct_a', 'same-msg', '1', ?, 's', '2026-01-01T00:00:00+00:00')",
+        (_iso_days_ago(1),),
+    )
+    store.conn.execute(
+        "INSERT INTO messages (account, message_id, source_uid, date_utc, subject, fetched_at) "
+        "VALUES ('acct_b', 'same-msg', '2', ?, 's', '2026-01-02T00:00:00+00:00')",
+        (_iso_days_ago(1),),
+    )
+    store.conn.commit()
+
+    assert len(store.query(accounts=["acct_a", "acct_b"])) == 2
+    deduped = store.query(accounts=["acct_a", "acct_b"], dedup=True)
+    assert len(deduped) == 1
+    assert deduped[0]["account"] == "acct_b"  # later fetched_at wins
+    store.close()
+
+
 def test_text_search_matches_special_characters_literally(tmp_path):
     """FTS5 query syntax treats quotes/parens/hyphens specially — user input
     must be escaped as a phrase literal so it can't crash the query."""

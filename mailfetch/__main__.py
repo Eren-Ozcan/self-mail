@@ -11,6 +11,7 @@ Kullanım:
     python -m mailfetch search "invoice" --account work
     python -m mailfetch body 412                   # o mesajın tam gövdesini çeker
     python -m mailfetch stats
+    python -m mailfetch export --account personal    # exports/personal.mbox yazar
     python -m mailfetch purge old-account           # hesabın yerel geçmişini kalıcı siler
 """
 
@@ -22,8 +23,11 @@ import logging
 import sys
 from datetime import datetime, timezone
 
-from .config import Account, ConfigError, DEFAULT_DB, LOG_FILE, select_accounts
+from pathlib import Path
+
+from .config import Account, ConfigError, DEFAULT_DB, LOG_FILE, ROOT, select_accounts
 from .digest import build_digest, toast_lines, write_digest
+from .export import write_mbox
 from .notify import notify
 from .runner import fetch_all
 from .sources import build_source
@@ -331,6 +335,25 @@ def cmd_stats(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_export(args: argparse.Namespace) -> int:
+    try:
+        accounts = select_accounts([args.account])
+    except ConfigError as exc:
+        _print_err(str(exc))
+        return 1
+
+    out_path = Path(args.out) if args.out else ROOT / "exports" / f"{args.account}.mbox"
+    with Store(DEFAULT_DB) as store:
+        rows = store.query(
+            accounts=[accounts[0].name],
+            include_deleted=args.include_deleted,
+            limit=args.limit,
+        )
+    count = write_mbox(rows, out_path)
+    print(f"{count} mesaj yazıldı: {out_path}")
+    return 0
+
+
 def cmd_purge(args: argparse.Namespace) -> int:
     with Store(DEFAULT_DB) as store:
         removed = store.delete_account(args.account)
@@ -411,6 +434,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_stats = sub.add_parser("stats", help="Hesap başına özet sayaçlar")
     p_stats.add_argument("--json", action="store_true", help="JSON çıktısı (boru hattına vermek için)")
     p_stats.set_defaults(func=cmd_stats)
+
+    p_export = sub.add_parser(
+        "export", help="Bir hesabın yerel mesajlarını mbox dosyasına dışa aktarır"
+    )
+    p_export.add_argument("--account", required=True, help="Dışa aktarılacak hesap")
+    p_export.add_argument(
+        "--out", help="Hedef .mbox yolu (varsayılan: exports/<hesap>.mbox)"
+    )
+    p_export.add_argument(
+        "--include-deleted", action="store_true",
+        help="Sunucudan silinmiş/taşınmış mailleri de dahil et",
+    )
+    p_export.add_argument(
+        "--limit", type=int, default=1_000_000, help="En fazla kaç mesaj (varsayılan: tümü)"
+    )
+    p_export.set_defaults(func=cmd_export)
 
     p_purge = sub.add_parser(
         "purge", help="Bir hesabın tüm yerel mesajlarını kalıcı olarak siler (geri alınamaz)"

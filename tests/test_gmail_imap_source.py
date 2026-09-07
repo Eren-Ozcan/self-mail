@@ -99,6 +99,57 @@ def test_limit_does_not_skip_messages_across_runs(tmp_path, account, monkeypatch
     store.close()
 
 
+def _email_with_attachment(subject: str, filename: str, content: bytes) -> bytes:
+    import base64
+
+    encoded = base64.b64encode(content).decode()
+    return (
+        f"Subject: {subject}\r\n"
+        "From: sender@example.com\r\n"
+        f"Message-ID: <{subject}@example.com>\r\n"
+        "Date: Thu, 06 Aug 2026 10:00:00 +0000\r\n"
+        'Content-Type: multipart/mixed; boundary="B"\r\n'
+        "\r\n"
+        "--B\r\n"
+        "Content-Type: text/plain; charset=utf-8\r\n"
+        "\r\nmerhaba\r\n"
+        "--B\r\n"
+        "Content-Type: application/octet-stream\r\n"
+        "Content-Transfer-Encoding: base64\r\n"
+        f'Content-Disposition: attachment; filename="{filename}"\r\n'
+        f"\r\n{encoded}\r\n"
+        "--B--\r\n"
+    ).encode()
+
+
+def test_fetch_with_attachments_saves_files_to_disk(tmp_path, account, monkeypatch):
+    monkeypatch.setattr("mailfetch.config.ATTACHMENTS_DIR", tmp_path / "attachments")
+    raw = _email_with_attachment("att-mail", "not.txt", b"dosya icerigi")
+    fake_conn = FakeIMAP({1: raw})
+    store = Store(tmp_path / "mail.db")
+    source = _source(account, store, fake_conn, monkeypatch)
+
+    msgs = source.fetch(with_attachments=True)
+
+    assert len(msgs) == 1
+    saved = tmp_path / "attachments" / account.name / "1" / "not.txt"
+    assert saved.read_bytes() == b"dosya icerigi"
+    store.close()
+
+
+def test_fetch_without_flag_does_not_save_attachments(tmp_path, account, monkeypatch):
+    monkeypatch.setattr("mailfetch.config.ATTACHMENTS_DIR", tmp_path / "attachments")
+    raw = _email_with_attachment("att-mail2", "not.txt", b"dosya icerigi")
+    fake_conn = FakeIMAP({1: raw})
+    store = Store(tmp_path / "mail.db")
+    source = _source(account, store, fake_conn, monkeypatch)
+
+    source.fetch()
+
+    assert not (tmp_path / "attachments").exists()
+    store.close()
+
+
 def test_fetch_populates_full_body_not_just_snippet(tmp_path, account, monkeypatch):
     """Body is stored locally now (no extra IMAP round trip — the full raw
     message is already downloaded for parsing), enabling offline `body` and

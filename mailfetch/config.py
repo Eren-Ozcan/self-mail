@@ -16,6 +16,7 @@ TOKEN_DIR = ROOT / ".tokens"
 DEFAULT_DB = ROOT / "mail.db"
 LOG_FILE = ROOT / "fetch.log"
 DIGEST_DIR = ROOT / "digests"
+ATTACHMENTS_DIR = ROOT / "attachments"
 
 
 class ConfigError(Exception):

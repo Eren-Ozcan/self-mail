@@ -138,6 +138,7 @@ def cmd_fetch(args: argparse.Namespace) -> int:
         since_days=args.since_days,
         reset=args.reset,
         refresh=not args.no_refresh,
+        with_attachments=args.with_attachments,
         db_path=DEFAULT_DB,
         max_workers=min(len(accounts), MAX_WORKERS),
     )
@@ -175,6 +176,7 @@ def cmd_daily(args: argparse.Namespace) -> int:
     results = fetch_all(
         accounts,
         refresh=not args.no_refresh,
+        with_attachments=args.with_attachments,
         db_path=DEFAULT_DB,
         max_workers=min(len(accounts), MAX_WORKERS),
     )
@@ -388,6 +390,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Okundu/okunmadı + silinme tazeleme geçişini atla (varsayılan: son 14 günü tazeler)",
     )
+    p_fetch.add_argument(
+        "--with-attachments", action="store_true",
+        help="Ekleri MAILFETCH_HOME/attachments/ altına indir (varsayılan: kapalı, "
+        "Graph'ta mesaj başına ekstra çağrı gerektirir)",
+    )
     p_fetch.set_defaults(func=cmd_fetch)
 
     p_daily = sub.add_parser(
@@ -397,6 +404,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_daily.add_argument("--account", nargs="*", help="Sadece belirtilen hesap(lar)")
     p_daily.add_argument("--no-toast", action="store_true", help="Masaüstü bildirimini atla")
     p_daily.add_argument("--no-refresh", action="store_true", help="Okundu/silinme tazelemesini atla")
+    p_daily.add_argument(
+        "--with-attachments", action="store_true",
+        help="Ekleri MAILFETCH_HOME/attachments/ altına indir",
+    )
     p_daily.set_defaults(func=cmd_daily)
 
     p_list = sub.add_parser("list", help="Yerel veritabanındaki mesajları listeler")

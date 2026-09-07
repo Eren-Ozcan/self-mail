@@ -30,6 +30,7 @@ from .base import (
     clean_text,
     html_to_body_text,
     html_to_text,
+    save_attachment,
     to_utc_iso,
 )
 
@@ -118,6 +119,7 @@ class GmailIMAPSource(Source):
         limit: int | None = None,
         since_days: int | None = None,
         reset: bool = False,
+        with_attachments: bool = False,
     ) -> list[Message]:
         conn = self._connect()
         try:
@@ -152,7 +154,7 @@ class GmailIMAPSource(Source):
                 self._mark_synced()
                 return []
 
-            messages = self._fetch_uids(conn, uids)
+            messages = self._fetch_uids(conn, uids, with_attachments=with_attachments)
             self.store.set_state(self.name, "uidvalidity", uidvalidity)
             self.store.set_state(self.name, "last_uid", str(max(int(u) for u in uids)))
             self._mark_synced()
@@ -250,7 +252,9 @@ class GmailIMAPSource(Source):
         # 'UID n:*' sonuç kümesi boşsa bile son mesajı döndürebilir — süz.
         return [u for u in uids if int(u) > last_uid]
 
-    def _fetch_uids(self, conn: imaplib.IMAP4_SSL, uids: list[bytes]) -> list[Message]:
+    def _fetch_uids(
+        self, conn: imaplib.IMAP4_SSL, uids: list[bytes], *, with_attachments: bool = False
+    ) -> list[Message]:
         messages: list[Message] = []
         for i in range(0, len(uids), BATCH):
             chunk = b",".join(uids[i : i + BATCH]).decode()
@@ -269,8 +273,23 @@ class GmailIMAPSource(Source):
                     parsed = email.message_from_bytes(raw)
                 except Exception:
                     continue
+                if with_attachments:
+                    self._save_attachments(parsed, uid)
                 messages.append(self._to_message(parsed, uid, flags))
         return messages
+
+    def _save_attachments(self, mail: EmailMessage, uid: str) -> None:
+        for part in mail.walk():
+            if part.get_content_disposition() != "attachment" and not part.get_filename():
+                continue
+            filename = _decode_header(part.get_filename()) or "attachment"
+            try:
+                payload = part.get_payload(decode=True)
+            except Exception:
+                continue
+            if payload is None:
+                continue
+            save_attachment(self.name, uid, filename, payload)
 
     # --- ayrıştırma ----------------------------------------------------
 

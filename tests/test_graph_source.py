@@ -103,6 +103,54 @@ def test_fetch_requests_body_field_and_converts_html(tmp_path, account, monkeypa
     store.close()
 
 
+def test_fetch_with_attachments_downloads_only_when_flagged(tmp_path, account, monkeypatch):
+    monkeypatch.setattr("mailfetch.config.ATTACHMENTS_DIR", tmp_path / "attachments")
+    item = _item("1", "s", "2026-08-06T09:00:00Z")
+    item["hasAttachments"] = True
+    payload = {"value": [item]}
+    attachments_payload = {
+        "value": [{"name": "not.txt", "contentBytes": __import__("base64").b64encode(b"icerik").decode()}]
+    }
+    calls: list[str] = []
+
+    def fake_get(url, headers=None, params=None, timeout=None):
+        calls.append(url)
+        if url.endswith("/attachments"):
+            return FakeResponse(200, attachments_payload)
+        return FakeResponse(200, payload)
+
+    store = Store(tmp_path / "mail.db")
+    source = _source(account, store, monkeypatch)
+    monkeypatch.setattr("mailfetch.sources.graph.requests.get", fake_get)
+
+    source.fetch(with_attachments=True)
+
+    assert any(u.endswith("/messages/1/attachments") for u in calls)
+    saved = tmp_path / "attachments" / "test" / "1" / "not.txt"
+    assert saved.read_bytes() == b"icerik"
+    store.close()
+
+
+def test_fetch_without_flag_skips_attachment_call(tmp_path, account, monkeypatch):
+    item = _item("1", "s", "2026-08-06T09:00:00Z")
+    item["hasAttachments"] = True
+    payload = {"value": [item]}
+    calls: list[str] = []
+
+    def fake_get(url, headers=None, params=None, timeout=None):
+        calls.append(url)
+        return FakeResponse(200, payload)
+
+    store = Store(tmp_path / "mail.db")
+    source = _source(account, store, monkeypatch)
+    monkeypatch.setattr("mailfetch.sources.graph.requests.get", fake_get)
+
+    source.fetch()
+
+    assert not any(u.endswith("/attachments") for u in calls)
+    store.close()
+
+
 def test_refresh_flags_follows_pagination(tmp_path, account, monkeypatch):
     """@odata.nextLink paging must be fully consumed and merged into one seen map
     before Store.reconcile() is called — not just the first page."""

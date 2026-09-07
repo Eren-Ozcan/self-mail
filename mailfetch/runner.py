@@ -59,6 +59,7 @@ def fetch_all(
     reset: bool = False,
     refresh: bool = True,
     refresh_days: int = DEFAULT_REFRESH_DAYS,
+    with_attachments: bool = False,
     db_path=DEFAULT_DB,
     max_workers: int = 5,
 ) -> list[FetchResult]:
@@ -69,7 +70,10 @@ def fetch_all(
         try:
             source: Source = build_source(account, store)
             msgs = _with_retry(
-                lambda: source.fetch(limit=limit, since_days=since_days, reset=reset)
+                lambda: source.fetch(
+                    limit=limit, since_days=since_days, reset=reset,
+                    with_attachments=with_attachments,
+                )
             )
             new_count = store.save(msgs)
         except (SourceError, ConfigError) as exc:

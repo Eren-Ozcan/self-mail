@@ -25,3 +25,9 @@ dist/
 
 # günlük özetler — mail konuları/göndericileri içerir, commit edilmez
 digests/
+
+# indirilen ekler (--with-attachments) — mail içeriği, commit edilmez
+attachments/
+
+# dışa aktarılan mbox dosyaları — mail içeriği, commit edilmez
+exports/

@@ -7,6 +7,7 @@ girilir, sonrası token cache'den (.tokens/<hesap>.json) sessizce yenilenir.
 
 from __future__ import annotations
 
+import base64
 import sys
 from datetime import datetime, timedelta, timezone
 
@@ -21,6 +22,7 @@ from .base import (
     clean_text,
     extract_graph_body,
     html_to_text,
+    save_attachment,
 )
 
 
@@ -136,6 +138,7 @@ class GraphSource(Source):
         limit: int | None = None,
         since_days: int | None = None,
         reset: bool = False,
+        with_attachments: bool = False,
     ) -> list[Message]:
         token = self._access_token()
         headers = {"Authorization": f"Bearer {token}"}
@@ -190,6 +193,8 @@ class GraphSource(Source):
             for item in payload.get("value", []):
                 msg = self._to_message(item)
                 messages.append(msg)
+                if with_attachments and item.get("hasAttachments"):
+                    self._save_attachments(headers, item["id"])
                 msg_dt = _parse_dt(msg.date_utc)
                 if msg_dt and (newest_seen_dt is None or msg_dt > newest_seen_dt):
                     newest_seen_dt = msg_dt
@@ -210,6 +215,27 @@ class GraphSource(Source):
             self.name, "last_sync", datetime.now(timezone.utc).isoformat(timespec="seconds")
         )
         return messages
+
+    def _save_attachments(self, headers: dict, message_id: str) -> None:
+        """One extra Graph call per message with attachments — only ever made
+        when --with-attachments is passed, so the default fetch path pays
+        nothing for this."""
+        r = requests.get(
+            f"{GRAPH_ROOT}/me/messages/{message_id}/attachments",
+            headers=headers,
+            timeout=30,
+        )
+        if r.status_code != 200:
+            return  # best-effort — a failed attachment fetch shouldn't fail the whole run
+        for att in r.json().get("value", []):
+            content_bytes = att.get("contentBytes")
+            if not content_bytes:
+                continue  # not a fileAttachment (e.g. itemAttachment) — skip
+            try:
+                data = base64.b64decode(content_bytes)
+            except Exception:
+                continue
+            save_attachment(self.name, message_id, att.get("name") or "attachment", data)
 
     def fetch_body(self, source_uid: str) -> str:
         token = self._access_token()

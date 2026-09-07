@@ -58,8 +58,14 @@ class Source:
         limit: int | None = None,
         since_days: int | None = None,
         reset: bool = False,
+        with_attachments: bool = False,
     ) -> list[Message]:
-        """Son senkrondan bu yana gelen mesajları döner (artımlı)."""
+        """Son senkrondan bu yana gelen mesajları döner (artımlı).
+
+        `with_attachments=True` verilirse ekler `MAILFETCH_HOME/attachments/`
+        altına indirilir (bkz. config.ATTACHMENTS_DIR) — varsayılan kapalı,
+        çünkü mesaj başına ekstra iş/ağ çağrısı (özellikle Graph'ta) gerektirir
+        ve mevcut kullanım deseni (arama/özet) ek dosyasına ihtiyaç duymuyor."""
         raise NotImplementedError
 
     def authenticate(self) -> str:
@@ -122,6 +128,20 @@ def html_to_body_text(html: str) -> str:
     )
     text = "\n".join(line.strip() for line in text.splitlines())
     return _BLANK_RUN.sub("\n\n", text).strip()
+
+
+def save_attachment(account: str, uid: str, filename: str, data: bytes) -> None:
+    """Writes one attachment to MAILFETCH_HOME/attachments/<account>/<uid>/<filename>.
+
+    Imported lazily inside the function (not at module top) to avoid a
+    sources -> config -> (potential future) sources import cycle and because
+    only the attachment path needs it."""
+    from ..config import ATTACHMENTS_DIR
+
+    safe_name = filename.replace("/", "_").replace("\\", "_") or "attachment"
+    dest_dir = ATTACHMENTS_DIR / account / str(uid)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    (dest_dir / safe_name).write_bytes(data)
 
 
 def extract_graph_body(body_field: dict | None) -> str:

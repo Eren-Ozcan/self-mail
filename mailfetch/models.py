@@ -16,6 +16,7 @@ class Message:
     to_addrs: str = ""
     subject: str = ""
     snippet: str = ""
+    body: str = ""
     has_attachments: bool = False
     is_read: bool = False
     folder: str = ""
@@ -33,6 +34,7 @@ class Message:
             self.to_addrs,
             self.subject,
             self.snippet,
+            self.body,
             int(self.has_attachments),
             int(self.is_read),
             self.folder,

@@ -73,3 +73,35 @@ def test_reconcile_ignores_already_deleted_rows(tmp_path):
     assert first == {"updated": 0, "deleted": 1}
     assert second == {"updated": 0, "deleted": 0}
     store.close()
+
+
+def test_text_search_finds_words_in_full_body_not_just_snippet(tmp_path):
+    """The old LIKE-on-snippet search only ever saw the first ~300 chars of a
+    message; a word further into the body was unfindable. FTS5 indexes the
+    full `body` column, so it must be found now."""
+    store = Store(tmp_path / "mail.db")
+    long_body = ("dolgu kelime " * 100) + "aranankelime" + (" dolgu kelime" * 100)
+    msg = Message(
+        account="acct", message_id="m1", source_uid="1",
+        date_utc=_iso_days_ago(1), subject="konu", snippet="ilk 300 karakter dolgu",
+        body=long_body,
+    )
+    store.save([msg])
+
+    assert len(store.query(accounts=["acct"], text="aranankelime")) == 1
+    assert store.query(accounts=["acct"], text="olmayankelime") == []
+    store.close()
+
+
+def test_text_search_matches_special_characters_literally(tmp_path):
+    """FTS5 query syntax treats quotes/parens/hyphens specially — user input
+    must be escaped as a phrase literal so it can't crash the query."""
+    store = Store(tmp_path / "mail.db")
+    msg = Message(
+        account="acct", message_id="m1", source_uid="1",
+        date_utc=_iso_days_ago(1), subject='"weird" (subject) - here',
+    )
+    store.save([msg])
+
+    assert len(store.query(accounts=["acct"], text='"weird" (subject) - here')) == 1
+    store.close()

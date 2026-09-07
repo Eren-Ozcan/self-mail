@@ -45,13 +45,57 @@ CREATE TABLE IF NOT EXISTS sync_state (
 # database (SCHEMA above) starts at version 0 and runs through every migration
 # up to SCHEMA_VERSION, same as an old database being upgraded — so the base
 # CREATE TABLE stays untouched (v1) and every schema change lives here (v2+).
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 MIGRATIONS: dict[int, tuple[str, ...]] = {
     2: (
         "ALTER TABLE messages ADD COLUMN deleted_at TEXT",
     ),
+    3: (
+        "ALTER TABLE messages ADD COLUMN body TEXT",
+        """
+        CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+            subject, body, from_addr, from_name,
+            content='messages', content_rowid='id'
+        )
+        """,
+        # Backfills the index for rows that existed before the FTS table did —
+        # only the triggers below cover inserts/updates from this point on.
+        """
+        INSERT INTO messages_fts(rowid, subject, body, from_addr, from_name)
+        SELECT id, subject, body, from_addr, from_name FROM messages
+        """,
+        """
+        CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
+            INSERT INTO messages_fts(rowid, subject, body, from_addr, from_name)
+            VALUES (new.id, new.subject, new.body, new.from_addr, new.from_name);
+        END
+        """,
+        """
+        CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
+            INSERT INTO messages_fts(messages_fts, rowid, subject, body, from_addr, from_name)
+            VALUES ('delete', old.id, old.subject, old.body, old.from_addr, old.from_name);
+        END
+        """,
+        """
+        CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE ON messages BEGIN
+            INSERT INTO messages_fts(messages_fts, rowid, subject, body, from_addr, from_name)
+            VALUES ('delete', old.id, old.subject, old.body, old.from_addr, old.from_name);
+            INSERT INTO messages_fts(rowid, subject, body, from_addr, from_name)
+            VALUES (new.id, new.subject, new.body, new.from_addr, new.from_name);
+        END
+        """,
+    ),
 }
+
+
+def _fts_query(text: str) -> str:
+    """Wraps free-text input as an FTS5 phrase literal so characters with
+    special meaning in FTS5 query syntax (", -, *, (, )...) are matched
+    literally instead of raising a syntax error or being misinterpreted as
+    operators — arbitrary user input into `search`/`list --from` etc. must
+    never crash the query."""
+    return '"' + text.replace('"', '""') + '"'
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
@@ -126,9 +170,9 @@ class Store:
                 """
                 INSERT INTO messages (
                     account, message_id, source_uid, date_utc, from_name, from_addr,
-                    to_addrs, subject, snippet, has_attachments, is_read, folder,
+                    to_addrs, subject, snippet, body, has_attachments, is_read, folder,
                     labels, fetched_at
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(account, message_id) DO UPDATE SET
                     source_uid = excluded.source_uid,
                     is_read    = excluded.is_read,
@@ -214,8 +258,20 @@ class Store:
         include_deleted: bool = False,
         limit: int = 50,
     ) -> list[sqlite3.Row]:
-        sql = ["SELECT * FROM messages WHERE 1=1"]
-        params: list = []
+        # Free-text search (`text`) goes through the FTS5 index (covers subject +
+        # full body + sender, not just the ~300-char snippet); every other filter
+        # stays plain LIKE on the base table — those fields are short, an index
+        # buys nothing.
+        if text:
+            sql = [
+                "SELECT messages.* FROM messages "
+                "JOIN messages_fts ON messages_fts.rowid = messages.id "
+                "WHERE messages_fts MATCH ?"
+            ]
+            params: list = [_fts_query(text)]
+        else:
+            sql = ["SELECT * FROM messages WHERE 1=1"]
+            params = []
         if not include_deleted:
             sql.append("AND deleted_at IS NULL")
         if accounts:
@@ -227,9 +283,6 @@ class Store:
         if subject:
             sql.append("AND subject LIKE ?")
             params.append(f"%{subject}%")
-        if text:
-            sql.append("AND (subject LIKE ? OR snippet LIKE ? OR from_addr LIKE ?)")
-            params.extend([f"%{text}%"] * 3)
         if unread_only:
             sql.append("AND is_read = 0")
         if since:

@@ -99,6 +99,21 @@ def test_limit_does_not_skip_messages_across_runs(tmp_path, account, monkeypatch
     store.close()
 
 
+def test_fetch_populates_full_body_not_just_snippet(tmp_path, account, monkeypatch):
+    """Body is stored locally now (no extra IMAP round trip — the full raw
+    message is already downloaded for parsing), enabling offline `body` and
+    full-text search over more than the ~300-char snippet."""
+    fake_conn = FakeIMAP({1: _raw_email("m1")})
+    store = Store(tmp_path / "mail.db")
+    source = _source(account, store, fake_conn, monkeypatch)
+
+    msgs = source.fetch()
+
+    assert len(msgs) == 1
+    assert msgs[0].body == "body"
+    store.close()
+
+
 def test_since_days_warning_when_incremental_state_exists(
     tmp_path, account, monkeypatch, capsys
 ):

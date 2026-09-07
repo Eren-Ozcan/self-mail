@@ -303,6 +303,7 @@ class GmailIMAPSource(Source):
             to_addrs=clean_text(to_addrs, 500),
             subject=subject,
             snippet=self._snippet(mail),
+            body=self._body_text(mail),
             has_attachments=self._has_attachments(mail),
             is_read="\\Seen" in flags,
             folder=self.account.folder,

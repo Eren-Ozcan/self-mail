@@ -1,5 +1,7 @@
 # self-mail
 
+![test](https://github.com/Eren-Ozcan/self-mail/actions/workflows/test.yml/badge.svg)
+
 5 Gmail + 1 Hotmail hesabını tek yerel SQLite veritabanına çeken CLI araç. Gmail
 IMAP + uygulama şifresiyle, Hotmail Microsoft Graph API + OAuth (device-code)
 ile bağlanır — Microsoft kişisel hesaplarda basic-auth/IMAP kapalı olduğu için
@@ -80,6 +82,9 @@ görürsün.
 
 # tek hesabı baştan tara
 .\.venv\Scripts\python -m mailfetch fetch --account hotmail --reset
+
+# ekleri de indir (varsayılan kapalı — Graph'ta mesaj başına ekstra çağrı gerektirir)
+.\.venv\Scripts\python -m mailfetch fetch --with-attachments
 ```
 
 Veriler `mail.db` (SQLite, gitignore'da) içine yazılır. Tekrar `fetch`
@@ -87,6 +92,12 @@ Veriler `mail.db` (SQLite, gitignore'da) içine yazılır. Tekrar `fetch`
 son alınan tarih) — aynı mesajı iki kez indirmez. Her `fetch` sonunda ayrıca
 son 14 günün okundu/okunmadı durumu ve o pencerede sunucudan silinmiş/taşınmış
 mailler otomatik tazelenir (`--no-refresh` ile kapatılabilir).
+
+Her mesajın tam gövdesi de `mail.db`'ye yazılır (sadece snippet değil) — bu
+`mail.db`'nin boyutunu artırır ama `body`'yi çevrimdışı okunabilir ve
+`search`'ü tam metinde (sadece ilk ~300 karakterde değil) arayabilir kılar.
+Bu değişiklikten önce çekilmiş eski mesajlar geriye dolgulanmaz; `body`'leri
+boş kalır, `body <id>` komutu onlar için hâlâ sunucuya bağlanır.
 
 **`--limit`'in anlamı:** "bu çalıştırmada en fazla N mesaj işle" demektir,
 "en yeni N'i getir" değil. Bekleyen mesaj sayısı `limit`'i aşarsa kalanı
@@ -105,7 +116,15 @@ ya da `--reset` sonrası). Artımlı durum varken verilirse yok sayılır ve
 ```powershell
 .\.venv\Scripts\python -m mailfetch daily              # çek + digest yaz + bildirim
 .\.venv\Scripts\python -m mailfetch daily --no-toast   # bildirimsiz
+.\.venv\Scripts\python -m mailfetch daily --backup-to "D:\OneDrive\self-mail-yedek"
 ```
+
+`--backup-to <klasör>` verilirse çekim sonunda `mail.db`'nin tutarlı, gzip'li
+bir kopyası o klasöre yazılır (bulut-senkron klasörü olabilir — off-site
+yedek). Best-effort: yedekleme hatası `daily`'nin exit kodunu etkilemez,
+sadece uyarı basar. Şifreleme kod içinde yapılmıyor — yedek klasörünü zaten
+şifreli bir diskte ya da OneDrive Personal Vault gibi bir yerde tutmak
+kullanıcıya bırakılmış.
 
 `daily`, `fetch`ten farklı olarak çıktıyı arşive ve masaüstü bildirimine yönlendirir:
 
@@ -164,7 +183,18 @@ zamanlanmış görev listesinden fark edilir.
 .\.venv\Scripts\python -m mailfetch list --from "google" --subject "güvenlik"
 .\.venv\Scripts\python -m mailfetch search "invoice"             # konu/gövde/gönderende ara
 .\.venv\Scripts\python -m mailfetch stats --json                # boru hattına vermek için
+.\.venv\Scripts\python -m mailfetch list --dedup                # aynı mail birden fazla hesaba düşmüşse tekilleştir
 ```
+
+### Dışa aktarma (mbox)
+
+```powershell
+.\.venv\Scripts\python -m mailfetch export --account personal          # exports/personal.mbox yazar
+.\.venv\Scripts\python -m mailfetch export --account personal --out yedek.mbox
+```
+
+`exports/` gitignore'da. Üretilen `.mbox` standart mailbox istemcileriyle
+(Thunderbird, `mailbox` modülü) açılabilir.
 
 ### Tam gövdeyi okuma
 
@@ -193,9 +223,9 @@ sorgulayabilirsin.
 
 ## Ortam değişkenleri
 
-- `MAILFETCH_HOME` — `accounts.json`/`.env`/`.tokens/`/`mail.db`/`fetch.log`
-  dosyalarının arandığı klasörü değiştirir. Tanımlanmazsa repo kökü kullanılır
-  (mevcut davranış, kırıcı değişiklik yok).
+- `MAILFETCH_HOME` — `accounts.json`/`.env`/`.tokens/`/`mail.db`/`fetch.log`/
+  `attachments/` dosyalarının arandığı klasörü değiştirir. Tanımlanmazsa repo
+  kökü kullanılır (mevcut davranış, kırıcı değişiklik yok).
 
 ## Geliştirme
 
@@ -214,22 +244,27 @@ mailfetch/
   runner.py          # hesapları paralel çeken thread havuzu
   digest.py           # günlük özet markdown'ı üretir ve digests/ altına yazar
   notify.py           # Windows toast bildirimi (ek bağımlılık yok, best-effort)
+  export.py           # mbox'a dışa aktarma
+  backup.py           # mail.db'nin tutarlı, gzip'li kopyasını başka klasöre yazar
   sources/
     base.py           # Source arayüzü + ortak metin yardımcıları
     gmail_imap.py      # Gmail — IMAP + uygulama şifresi, UID tabanlı artımlı çekim
     outlook_imap.py    # Outlook/Hotmail IMAP denemesi (Microsoft artık kapattı, çalışmıyor)
     graph.py            # Hotmail — Microsoft Graph, OAuth device-code + token cache
-  __main__.py         # CLI (check / auth / fetch / daily / list / search / body / stats / purge)
+  __main__.py         # CLI (check / auth / fetch / daily / list / search / body / stats / export / purge)
 tests/                # pytest — ağ çağrısı yok, IMAP sahtelenmiş
+.github/workflows/    # push/PR'da pytest çalıştıran CI
 pyproject.toml       # paket tanımı + `mailfetch` konsol komutu
 accounts.json       # gerçek hesap listesi (gitignore'da)
 accounts.example.json  # şablon
 .env                 # gerçek gizli değerler (gitignore'da)
 .env.example          # şablon
 .tokens/             # Graph OAuth token cache'i (gitignore'da)
-mail.db               # SQLite veritabanı (gitignore'da)
+mail.db               # SQLite veritabanı — artık tam gövde de dahil (gitignore'da)
 fetch.log             # her fetch çalıştırmasının hesap başına sonucu (gitignore'da)
 digests/             # günlük özetler, gün başına bir .md (gitignore'da)
+exports/             # export komutunun ürettiği .mbox dosyaları (gitignore'da)
+attachments/         # --with-attachments ile indirilen ekler (gitignore'da)
 ```
 
 ## Sorun giderme

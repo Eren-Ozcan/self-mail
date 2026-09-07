@@ -124,6 +124,18 @@ def html_to_body_text(html: str) -> str:
     return _BLANK_RUN.sub("\n\n", text).strip()
 
 
+def extract_graph_body(body_field: dict | None) -> str:
+    """Graph's `body` field is `{"contentType": "html"|"text", "content": ...}`.
+    Shared between the message-list fetch (body now requested inline, no
+    extra round trip) and fetch_body() (single-message lookup) so both stay
+    in sync on HTML-to-text conversion."""
+    body_field = body_field or {}
+    content = body_field.get("content") or ""
+    if (body_field.get("contentType") or "").lower() == "html":
+        return html_to_body_text(content)
+    return content.strip()
+
+
 def to_utc_iso(dt: datetime | None) -> str:
     if dt is None:
         return ""

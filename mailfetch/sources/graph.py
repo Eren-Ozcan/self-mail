@@ -19,7 +19,7 @@ from .base import (
     Source,
     SourceError,
     clean_text,
-    html_to_body_text,
+    extract_graph_body,
     html_to_text,
 )
 
@@ -144,7 +144,7 @@ class GraphSource(Source):
         params = {
             "$top": min(limit, PAGE_SIZE) if limit else PAGE_SIZE,
             "$select": "id,internetMessageId,subject,from,toRecipients,receivedDateTime,"
-            "bodyPreview,isRead,hasAttachments",
+            "bodyPreview,isRead,hasAttachments,body",
             "$orderby": "receivedDateTime desc",
         }
         if since_days is not None and last_datetime:
@@ -233,11 +233,7 @@ class GraphSource(Source):
         if r.status_code != 200:
             raise SourceError(f"Graph gövde çağrısı başarısız ({r.status_code}): {r.text[:200]}")
 
-        body = r.json().get("body") or {}
-        content = body.get("content") or ""
-        if (body.get("contentType") or "").lower() == "html":
-            return html_to_body_text(content)
-        return content.strip()
+        return extract_graph_body(r.json().get("body"))
 
     def refresh_flags(self, days: int) -> int:
         token = self._access_token()
@@ -292,6 +288,7 @@ class GraphSource(Source):
             to_addrs=clean_text(to, 500),
             subject=clean_text(item.get("subject", "")),
             snippet=html_to_text(item.get("bodyPreview", "")),
+            body=extract_graph_body(item.get("body")),
             has_attachments=bool(item.get("hasAttachments")),
             is_read=bool(item.get("isRead")),
             folder=self.account.folder,

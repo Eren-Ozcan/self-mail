@@ -31,6 +31,7 @@ def _item(item_id: str, subject: str, received: str, is_read: bool = False) -> d
         "toRecipients": [],
         "receivedDateTime": received,
         "bodyPreview": "body",
+        "body": {"contentType": "text", "content": "full body text"},
         "isRead": is_read,
         "hasAttachments": False,
     }
@@ -74,6 +75,31 @@ def test_fetch_returns_messages_tagged_with_account_and_folder(tmp_path, account
     assert {m.account for m in messages} == {"test"}
     assert {m.folder for m in messages} == {"inbox"}
     assert store.get_state("test", "last_datetime") == "2026-08-06T10:00:00.1234567+00:00"
+    assert {m.body for m in messages} == {"full body text"}
+    store.close()
+
+
+def test_fetch_requests_body_field_and_converts_html(tmp_path, account, monkeypatch):
+    """Full body must come from the same list call (no per-message round trip);
+    HTML content is converted to readable plain text like fetch_body() does."""
+    item = _item("1", "s", "2026-08-06T09:00:00Z")
+    item["body"] = {"contentType": "html", "content": "<p>hello</p>"}
+    payload = {"value": [item]}
+    seen_params = {}
+
+    def fake_get(url, headers=None, params=None, timeout=None):
+        if params:
+            seen_params.update(params)
+        return FakeResponse(200, payload)
+
+    store = Store(tmp_path / "mail.db")
+    source = _source(account, store, monkeypatch)
+    monkeypatch.setattr("mailfetch.sources.graph.requests.get", fake_get)
+
+    messages = source.fetch()
+
+    assert "body" in seen_params["$select"]
+    assert messages[0].body == "hello"
     store.close()
 
 

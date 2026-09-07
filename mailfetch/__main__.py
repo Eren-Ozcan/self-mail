@@ -271,35 +271,41 @@ def cmd_search(args: argparse.Namespace) -> int:
 
 
 def cmd_body(args: argparse.Namespace) -> int:
-    """Bir mesajın tam gövdesini kaynaktan çeker.
+    """Bir mesajın tam gövdesini gösterir.
 
-    Veritabanı sadece ~300 karakterlik snippet tuttuğu için gövde yerelde yok;
-    satırdaki hesap + source_uid ile ilgili kaynağa geri dönülür."""
+    Gövde yerelde saklıysa (bu değişiklikten sonra çekilmiş mesajlar)
+    çevrimdışı doğrudan veritabanından okunur; yoksa (eski mesaj, bu
+    değişiklikten önce çekilmiş) kaynağa geri dönülüp sunucudan çekilir."""
     with Store(DEFAULT_DB) as store:
         row = store.get_message(args.id)
         if row is None:
             _print_err(f"{args.id} numaralı mesaj yerel veritabanında yok.")
             return 1
-        if not row["source_uid"]:
-            _print_err(
-                f"{args.id} numaralı mesajın kaynak kimliği kayıtlı değil, gövdesi çekilemiyor."
-            )
-            return 1
-        try:
-            accounts = select_accounts([row["account"]])
-        except ConfigError as exc:
-            _print_err(f"{exc} (mesaj '{row['account']}' hesabına ait)")
-            return 1
 
-        source = build_source(accounts[0], store)
-        try:
-            body = source.fetch_body(row["source_uid"])
-        except (SourceError, ConfigError) as exc:
-            _print_err(str(exc))
-            return 1
-        except NotImplementedError:
-            _print_err(f"'{accounts[0].type}' hesap tipi gövde çekmeyi desteklemiyor.")
-            return 1
+        stored_body = row["body"] if "body" in row.keys() else None
+        if stored_body:
+            body = stored_body
+        else:
+            if not row["source_uid"]:
+                _print_err(
+                    f"{args.id} numaralı mesajın kaynak kimliği kayıtlı değil, gövdesi çekilemiyor."
+                )
+                return 1
+            try:
+                accounts = select_accounts([row["account"]])
+            except ConfigError as exc:
+                _print_err(f"{exc} (mesaj '{row['account']}' hesabına ait)")
+                return 1
+
+            source = build_source(accounts[0], store)
+            try:
+                body = source.fetch_body(row["source_uid"])
+            except (SourceError, ConfigError) as exc:
+                _print_err(str(exc))
+                return 1
+            except NotImplementedError:
+                _print_err(f"'{accounts[0].type}' hesap tipi gövde çekmeyi desteklemiyor.")
+                return 1
 
     if args.json:
         print(json.dumps({**dict(row), "body": body}, ensure_ascii=False, indent=2))
@@ -336,16 +342,12 @@ def cmd_stats(args: argparse.Namespace) -> int:
 
 
 def cmd_export(args: argparse.Namespace) -> int:
-    try:
-        accounts = select_accounts([args.account])
-    except ConfigError as exc:
-        _print_err(str(exc))
-        return 1
-
+    """`purge` gibi accounts.json'a bakmaz — halihazırda kaldırılmış bir
+    hesabın yerel geçmişini de dışa aktarabilmek gerekiyor."""
     out_path = Path(args.out) if args.out else ROOT / "exports" / f"{args.account}.mbox"
     with Store(DEFAULT_DB) as store:
         rows = store.query(
-            accounts=[accounts[0].name],
+            accounts=[args.account],
             include_deleted=args.include_deleted,
             limit=args.limit,
         )

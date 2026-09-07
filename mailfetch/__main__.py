@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 
 from pathlib import Path
 
+from .backup import backup_db
 from .config import Account, ConfigError, DEFAULT_DB, LOG_FILE, ROOT, select_accounts
 from .digest import build_digest, toast_lines, write_digest
 from .export import write_mbox
@@ -211,6 +212,17 @@ def cmd_daily(args: argparse.Namespace) -> int:
     if not args.no_toast:
         total_new = sum(r.new_count for r in results if r.ok)
         notify(f"self-mail — {total_new} yeni mail", toast_lines(results, rows))
+
+    if args.backup_to:
+        # Best-effort, çekimin sonucunu etkilemez — aynı desende madde 2'deki
+        # flag tazeleme gibi: bir yedekleme hatası zamanlanmış görevi kırmamalı.
+        try:
+            backup_path = backup_db(DEFAULT_DB, Path(args.backup_to))
+            print(f"Yedek: {backup_path}")
+            logger.info(f"yedek yazıldı: {backup_path}")
+        except Exception as exc:
+            print(f"[UYARI] Yedekleme başarısız: {exc}", file=sys.stderr)
+            logger.info(f"yedekleme başarısız: {exc}")
 
     return 0 if all(r.ok for r in results) else 1
 
@@ -407,6 +419,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_daily.add_argument(
         "--with-attachments", action="store_true",
         help="Ekleri MAILFETCH_HOME/attachments/ altına indir",
+    )
+    p_daily.add_argument(
+        "--backup-to", help="mail.db'nin sıkıştırılmış bir kopyasını bu klasöre yaz (ör. bulut-senkron klasörü)"
     )
     p_daily.set_defaults(func=cmd_daily)
 

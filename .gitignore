@@ -34,3 +34,5 @@ exports/
 
 # Working artifact, not documentation — kept locally only
 FIX_PROMPT.md
+
+.claude/

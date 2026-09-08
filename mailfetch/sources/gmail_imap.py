@@ -1,12 +1,13 @@
-"""Gmail — IMAP + uygulama şifresi.
+"""Gmail - IMAP + app password.
 
-Neden IMAP: 5 Gmail hesabı için Google Cloud projesi / OAuth onay ekranı kurmadan
-çalışır. Gereken tek şey hesapta 2 Adımlı Doğrulama açıkken üretilen 16 haneli
-uygulama şifresi.
+Why IMAP: it works for 5 Gmail accounts without setting up a Google Cloud
+project or an OAuth consent screen. All it needs is the 16-character app
+password generated while 2-Step Verification is on for the account.
 
-Artımlı senkron: hesap başına UIDVALIDITY + son görülen UID saklanır; sonraki
-çalıştırmada sadece 'UID (son+1):*' aralığı çekilir. UIDVALIDITY değişirse
-(Gmail posta kutusu yeniden oluşturulmuşsa) durum sıfırlanır ve baştan taranır.
+Incremental sync: UIDVALIDITY + the last seen UID are stored per account, and
+the next run fetches only the 'UID (last+1):*' range. If UIDVALIDITY changes
+(the Gmail mailbox was recreated) the state is reset and everything is scanned
+from scratch.
 """
 
 from __future__ import annotations
@@ -51,7 +52,7 @@ def _decode_header(value: str | None) -> str:
     except Exception:
         # Mis-encoded Subject/From header (rare). Fall back to the raw value —
         # but log it, otherwise a garbled header is silently impossible to diagnose.
-        _log.debug("header ayrıştırılamadı, ham değere düşülüyor: %r", value)
+        _log.debug("could not parse header, falling back to the raw value: %r", value)
         return clean_text(value, limit=500)
 
 
@@ -69,7 +70,7 @@ class GmailIMAPSource(Source):
     PORT = 993
     TIMEOUT = 30
 
-    # --- bağlantı ------------------------------------------------------
+    # --- connection ----------------------------------------------------
 
     def _connect(self) -> imaplib.IMAP4_SSL:
         password = self.account.secret.replace(" ", "")
@@ -111,7 +112,7 @@ class GmailIMAPSource(Source):
         except Exception:
             pass
 
-    # --- çekme ---------------------------------------------------------
+    # --- fetching ------------------------------------------------------
 
     def fetch(
         self,
@@ -163,11 +164,12 @@ class GmailIMAPSource(Source):
             self._logout(conn)
 
     def _mark_synced(self) -> None:
-        """last_sync'i her başarılı taramada yazar — yeni mesaj çıkmasa bile.
+        """Writes last_sync on every successful scan - even when no new message turned up.
 
-        Önceden yalnızca mesaj bulunduğunda yazılıyordu, bu yüzden sessiz bir
-        hesap sorunsuz taranıyorken 'günlerdir senkron olmamış' gibi görünüyordu;
-        arıza ararken yanlış yere bakmaya yol açan tek işaret buydu."""
+        It used to be written only when messages were found, so a quiet account
+        looked like it had "not synced for days" while it was actually being
+        scanned fine; that was the one signal that sent you looking in the wrong
+        place when hunting a fault."""
         self.store.set_state(
             self.name, "last_sync", datetime.now(timezone.utc).isoformat(timespec="seconds")
         )
@@ -249,7 +251,7 @@ class GmailIMAPSource(Source):
         if typ != "OK":
             raise SourceError(f"IMAP arama başarısız: {data}")
         uids = data[0].split() if data and data[0] else []
-        # 'UID n:*' sonuç kümesi boşsa bile son mesajı döndürebilir — süz.
+        # 'UID n:*' can return the last message even when the result set is empty - filter it.
         return [u for u in uids if int(u) > last_uid]
 
     def _fetch_uids(
@@ -291,7 +293,7 @@ class GmailIMAPSource(Source):
                 continue
             save_attachment(self.name, uid, filename, payload)
 
-    # --- ayrıştırma ----------------------------------------------------
+    # --- parsing -------------------------------------------------------
 
     def _to_message(self, mail: EmailMessage, uid: str, flags: str) -> Message:
         subject = _decode_header(mail.get("Subject"))
@@ -331,7 +333,7 @@ class GmailIMAPSource(Source):
 
     @staticmethod
     def _text_parts(mail: EmailMessage) -> tuple[str, str]:
-        """(ilk text/plain, ilk text/html) — ikisi de yoksa boş dizeler."""
+        """(first text/plain, first text/html) - empty strings when neither exists."""
         plain, html_part = "", ""
         for part in mail.walk():
             if part.get_content_maintype() != "text":

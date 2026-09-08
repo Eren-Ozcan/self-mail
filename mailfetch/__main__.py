@@ -1,15 +1,15 @@
-"""CLI giriş noktası.
+"""CLI entry point.
 
-Kullanım:
-    python -m mailfetch check                    # tüm hesaplara bağlantı testi
-    python -m mailfetch auth hotmail              # Graph hesabı için device-code girişi
-    python -m mailfetch fetch                     # tüm etkin hesapları artımlı çek
+Usage:
+    python -m mailfetch check                    # connection test for every account
+    python -m mailfetch auth hotmail              # device-code sign-in for a Graph account
+    python -m mailfetch fetch                     # incremental fetch for every enabled account
     python -m mailfetch fetch --account personal --since-days 7
-    python -m mailfetch fetch --reset --account hotmail   # o hesabı baştan tara
-    python -m mailfetch daily                      # çek + digest yaz + bildirim
+    python -m mailfetch fetch --reset --account hotmail   # rescan that account from scratch
+    python -m mailfetch daily                      # fetch + write digest + notify
     python -m mailfetch list --unread --limit 20
     python -m mailfetch search "invoice" --account work
-    python -m mailfetch body 412                   # o mesajın tam gövdesini çeker
+    python -m mailfetch body 412                   # fetch the full body of that message
     python -m mailfetch stats
     python -m mailfetch export --account personal    # exports/personal.mbox yazar
     python -m mailfetch purge old-account           # hesabın yerel geçmişini kalıcı siler
@@ -69,9 +69,9 @@ def _print_err(msg: str) -> None:
 
 
 def _result_line(r) -> str:
-    """Çalıştırma sonucunun tek satırlık özeti. Yetki düşmesi ayrı etiketle
-    yazılır ki `[FAIL]` yığını içinde 'bu kendiliğinden düzelmez' olan tek
-    satır göze çarpsın."""
+    """One-line summary of a run's result. An expired authorization gets its own
+    tag so that the one line meaning "this will not fix itself" stands out in a
+    pile of `[FAIL]`s."""
     if r.ok:
         return f"[OK]   {r.account:<12} {r.new_count} yeni / {r.total_count} çekildi"
     tag = "[YETKİ]" if r.needs_auth else "[FAIL] "
@@ -162,11 +162,12 @@ def cmd_fetch(args: argparse.Namespace) -> int:
 
 
 def cmd_daily(args: argparse.Namespace) -> int:
-    """Zamanlanmış günlük çalıştırma: çek → digest yaz → masaüstü bildirimi.
+    """Scheduled daily run: fetch -> write digest -> desktop notification.
 
-    `fetch`ten farkı, çıktının insana değil arşive ve bildirime gitmesi. Bildirim
-    ya da digest yazımı başarısız olsa bile çekimin sonucu exit code'u belirler —
-    zamanlanmış görev "mail çekildi mi" sorusuna cevap versin diye."""
+    Unlike `fetch`, the output goes to the archive and the notification rather
+    than to a human. Even when the notification or the digest write fails, the
+    fetch result determines the exit code - so that the scheduled task answers
+    the question "was mail fetched"."""
     try:
         accounts = select_accounts(args.account)
     except ConfigError as exc:
@@ -184,9 +185,9 @@ def cmd_daily(args: argparse.Namespace) -> int:
     finished_at = datetime.now(timezone.utc)
 
     with Store(DEFAULT_DB) as store:
-        # Sadece bu çalıştırmadaki hesaplarla sınırla: `--account` ile daraltılmış
-        # bir çalıştırma, paralel çalışan başka bir fetch'in yazdıklarını
-        # kendi özetine katmasın.
+        # Limit to the accounts in this run: a run narrowed with `--account`
+        # must not pull what a concurrently running fetch wrote into its own
+        # summary.
         rows = store.fetched_since(
             started_at.isoformat(timespec="seconds"),
             accounts=[a.name for a in accounts],
@@ -198,9 +199,10 @@ def cmd_daily(args: argparse.Namespace) -> int:
         print(line)
         logger.info(line)
 
-    # Digest'te her şey yerel saatle görünür (dosya adı da yerel güne göre),
-    # DB sorgusu ise UTC damgasıyla yapılır — ikisini karıştırmamak için dönüşüm
-    # tam burada, sunum sınırında yapılıyor.
+    # Everything in the digest is shown in local time (the filename follows the
+    # local day too), while the DB query uses the UTC stamp - to keep the two
+    # from being mixed up, the conversion happens right here, at the
+    # presentation boundary.
     local_start = started_at.astimezone()
     text = build_digest(
         results, rows, started_at=local_start, finished_at=finished_at.astimezone()
@@ -214,8 +216,9 @@ def cmd_daily(args: argparse.Namespace) -> int:
         notify(f"self-mail — {total_new} yeni mail", toast_lines(results, rows))
 
     if args.backup_to:
-        # Best-effort, çekimin sonucunu etkilemez — aynı desende madde 2'deki
-        # flag tazeleme gibi: bir yedekleme hatası zamanlanmış görevi kırmamalı.
+        # Best effort, does not affect the fetch result - the same pattern as
+        # the flag refresh in item 2: a backup failure must not break the
+        # scheduled task.
         try:
             backup_path = backup_db(DEFAULT_DB, Path(args.backup_to))
             print(f"Yedek: {backup_path}")
@@ -286,11 +289,12 @@ def cmd_search(args: argparse.Namespace) -> int:
 
 
 def cmd_body(args: argparse.Namespace) -> int:
-    """Bir mesajın tam gövdesini gösterir.
+    """Shows the full body of a message.
 
-    Gövde yerelde saklıysa (bu değişiklikten sonra çekilmiş mesajlar)
-    çevrimdışı doğrudan veritabanından okunur; yoksa (eski mesaj, bu
-    değişiklikten önce çekilmiş) kaynağa geri dönülüp sunucudan çekilir."""
+    When the body is stored locally (messages fetched after this change) it is
+    read straight from the database, offline; otherwise (an older message,
+    fetched before this change) the source is queried and it is pulled from the
+    server."""
     with Store(DEFAULT_DB) as store:
         row = store.get_message(args.id)
         if row is None:
@@ -357,8 +361,8 @@ def cmd_stats(args: argparse.Namespace) -> int:
 
 
 def cmd_export(args: argparse.Namespace) -> int:
-    """`purge` gibi accounts.json'a bakmaz — halihazırda kaldırılmış bir
-    hesabın yerel geçmişini de dışa aktarabilmek gerekiyor."""
+    """Like `purge`, this does not consult accounts.json - you need to be able
+    to export the local history of an account that has already been removed."""
     out_path = Path(args.out) if args.out else ROOT / "exports" / f"{args.account}.mbox"
     with Store(DEFAULT_DB) as store:
         rows = store.query(

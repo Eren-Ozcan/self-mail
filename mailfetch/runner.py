@@ -1,4 +1,4 @@
-"""Birden fazla hesabı paralel çekmek için ince koordinasyon katmanı."""
+"""Thin coordination layer for fetching several accounts in parallel."""
 
 from __future__ import annotations
 
@@ -46,8 +46,9 @@ class FetchResult:
     new_count: int = 0
     total_count: int = 0
     error: str = ""
-    # Hata insan müdahalesi istiyor mu (token düştü / şifre geçersiz). Geçici ağ
-    # hatasından ayrı raporlanır; bkz. AuthExpiredError.
+    # Whether the error needs human intervention (token expired / password
+    # invalid). Reported separately from a transient network error; see
+    # AuthExpiredError.
     needs_auth: bool = False
 
 
@@ -63,7 +64,7 @@ def fetch_all(
     db_path=DEFAULT_DB,
     max_workers: int = 5,
 ) -> list[FetchResult]:
-    """Her hesap kendi SQLite bağlantısını açar (sqlite3 thread-safe değildir)."""
+    """Each account opens its own SQLite connection (sqlite3 is not thread-safe)."""
 
     def _run(account: Account) -> FetchResult:
         store = Store(db_path)
@@ -84,7 +85,7 @@ def fetch_all(
                 error=str(exc),
                 needs_auth=isinstance(exc, AuthExpiredError),
             )
-        except Exception as exc:  # beklenmeyen hatalar da hesabı düşürmesin
+        except Exception as exc:  # an unexpected error must not drop the account either
             store.close()
             return FetchResult(account.name, False, error=f"beklenmeyen hata: {exc}")
 

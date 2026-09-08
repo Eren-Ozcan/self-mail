@@ -1,4 +1,4 @@
-"""SQLite deposu: mesajlar + hesap başına senkron durumu."""
+"""SQLite store: messages + per-account sync state."""
 
 from __future__ import annotations
 
@@ -156,8 +156,9 @@ class Store:
     # --- mesajlar ------------------------------------------------------
 
     def save(self, messages: Iterable[Message]) -> int:
-        """Mesajları yazar; (account, message_id) zaten varsa günceller.
-        Dönen değer: yeni eklenen (daha önce görülmemiş) mesaj sayısı."""
+        """Writes the messages, updating when (account, message_id) already
+        exists. Returns the number of newly added (previously unseen)
+        messages."""
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
         new_count = 0
         cur = self.conn.cursor()
@@ -306,8 +307,9 @@ class Store:
         return self.conn.execute(" ".join(sql), params).fetchall()
 
     def get_message(self, message_id: int) -> sqlite3.Row | None:
-        """Tek mesajı satır kimliğiyle getirir. Silinmiş (tombstone) satırlar da
-        döner — gövdesi hâlâ sunucuda olabilir, karar çağırana bırakılır."""
+        """Fetches a single message by row id. Deleted (tombstone) rows are
+        returned too - the body may still be on the server, so the decision is
+        left to the caller."""
         return self.conn.execute(
             "SELECT * FROM messages WHERE id = ?", (message_id,)
         ).fetchone()

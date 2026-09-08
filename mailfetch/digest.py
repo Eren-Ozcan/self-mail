@@ -1,9 +1,9 @@
-"""Günlük özet (digest) üretimi.
+"""Daily digest generation.
 
-`daily` komutu her çalıştığında `digests/YYYY-MM-DD.md` dosyasına o çalıştırmanın
-sonucunu yazar: hesap başına kaç yeni mesaj geldiği, yeni mesajların listesi ve
-başarısız olan hesapların hatası. Aynı gün içinde birden çok kez çalışırsa dosya
-ezilmez, altına yeni bir bölüm eklenir.
+Every time the `daily` command runs it writes that run's result into
+`digests/YYYY-MM-DD.md`: how many new messages arrived per account, the list of
+new messages, and the error for any account that failed. Running more than once
+on the same day does not overwrite the file; a new section is appended.
 """
 
 from __future__ import annotations
@@ -19,9 +19,9 @@ MAX_LISTED_PER_ACCOUNT = 15
 
 
 def _fmt_local(date_utc: str) -> str:
-    """DB'deki ISO tarihi yerel saate çevirir. Ayrıştırılamayan değerler (boş ya da
-    bozuk Date başlığı) olduğu gibi kırpılarak gösterilir — digest bir tarih yüzünden
-    patlamamalı."""
+    """Converts the ISO date from the DB to local time. Values that cannot be
+    parsed (an empty or malformed Date header) are shown trimmed as-is - the
+    digest must not blow up over one date."""
     if not date_utc:
         return "(tarih yok)"
     try:
@@ -45,7 +45,7 @@ def build_digest(
     started_at: datetime,
     finished_at: datetime,
 ) -> str:
-    """Bir çalıştırmanın markdown özetini üretir."""
+    """Builds the markdown summary of one run."""
     by_account: dict[str, list[sqlite3.Row]] = {}
     for row in rows:
         by_account.setdefault(row["account"], []).append(row)
@@ -64,9 +64,9 @@ def build_digest(
     )
     out.append("")
 
-    # Yetki düşmesi ayrı ve önce yazılır: kendiliğinden düzelmez, sen bir şey
-    # yapana kadar o hesaptan tek mail gelmez. Sıradan bir hata satırının
-    # arasında kaybolursa günler sonra fark edilir.
+    # An expired authorization is reported separately and first: it does not
+    # fix itself, and until you do something no mail arrives from that account
+    # at all. Buried among ordinary error lines it would go unnoticed for days.
     needs_auth = [r for r in failed if r.needs_auth]
     other_failed = [r for r in failed if not r.needs_auth]
 
@@ -112,7 +112,7 @@ def build_digest(
 
 
 def write_digest(text: str, when: datetime, *, directory: Path = DIGEST_DIR) -> Path:
-    """Digest'i `digests/YYYY-MM-DD.md` içine ekler (aynı günün önceki bölümlerini korur)."""
+    """Appends the digest to `digests/YYYY-MM-DD.md`, keeping earlier sections from the same day."""
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"{when.strftime('%Y-%m-%d')}.md"
     header = f"# {when.strftime('%Y-%m-%d')} mail özeti\n\n"
@@ -122,7 +122,7 @@ def write_digest(text: str, when: datetime, *, directory: Path = DIGEST_DIR) -> 
 
 
 def toast_lines(results: list[FetchResult], rows: list[sqlite3.Row]) -> list[str]:
-    """Bildirimin iki satırlık gövdesi: sayılar + en aktif hesaplar / hata özeti."""
+    """The notification's two-line body: counts + busiest accounts / error summary."""
     total_new = sum(r.new_count for r in results if r.ok)
     failed = [r for r in results if not r.ok]
     unread_new = sum(1 for row in rows if not row["is_read"])
@@ -133,9 +133,9 @@ def toast_lines(results: list[FetchResult], rows: list[sqlite3.Row]) -> list[str
     if not total_new:
         first = "Yeni mesaj yok"
 
-    # Yetki düşen hesap varsa ikinci satırı o kapar: bildirimde sadece iki satır
-    # yer var ve "hangi hesap kaç mail getirdi" bilgisi, o hesabın hiç mail
-    # getiremiyor oluşunun yanında önemsiz.
+    # If any account's authorization expired, it takes the second line: the
+    # notification has room for only two lines, and "which account brought how
+    # many mails" is unimportant next to an account that cannot fetch at all.
     if needs_auth:
         names = ", ".join(r.account for r in needs_auth[:3])
         return [first, f"🔑 Yetkilendirme gerekiyor: {names}"]

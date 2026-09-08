@@ -1,10 +1,10 @@
-"""Windows masaüstü bildirimi (toast).
+"""Windows desktop notification (toast).
 
-Zamanlanmış `daily` çalıştırmasının sonucunu kullanıcıya duyurmak için. Ek
-bağımlılık istemez: toast XML'i Windows PowerShell'e (WinRT erişimi olan 5.1)
-boru ile verilir. Bildirim gönderilemezse (oturum yok, kilitli makine, PowerShell
-politikası) sessizce False döner — digest zaten diske yazıldığı için bildirim
-kaybı işin başarısı sayılmaz.
+Announces the result of a scheduled `daily` run to the user. Needs no extra
+dependency: the toast XML is piped to Windows PowerShell (5.1, which has WinRT
+access). When the notification cannot be sent (no session, locked machine,
+PowerShell policy) it silently returns False - the digest has already been
+written to disk, so a lost notification does not count as a failed run.
 """
 
 from __future__ import annotations
@@ -14,9 +14,9 @@ import platform
 import subprocess
 from xml.sax.saxutils import escape
 
-# Başlangıç menüsünde kayıtlı, her Windows kurulumunda bulunan bir AppUserModelID.
-# Toast'ın bir "gönderen uygulamaya" ihtiyacı var; mailfetch kendi AUMID'sini
-# kaydetmediği için PowerShell'inkine iliştiriliyor.
+# An AppUserModelID registered in the Start menu and present on every Windows
+# install. A toast needs a "sending application"; since mailfetch does not
+# register its own AUMID, it piggybacks on PowerShell's.
 AUMID = r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe"
 
 _SCRIPT = r"""
@@ -33,10 +33,10 @@ $toast = New-Object Windows.UI.Notifications.ToastNotification $xml
 
 
 def _sanitize(text: str) -> str:
-    """XML'e güvenli hale getirir. Satır sonları ayrıca temizlenir: betik payload'ı
-    PowerShell here-string'inin içine gömülüyor ve satır başındaki bir `'@`
-    dizisi here-string'i erkenden kapatır — mail konusundan gelen metin bunu
-    tetikleyebilmemeli."""
+    """Makes the text safe for XML. Line breaks are stripped as well: the script
+    payload is embedded inside a PowerShell here-string, and a `'@` sequence at
+    the start of a line closes that here-string early - text coming from a mail
+    subject must not be able to trigger that."""
     return escape(text.replace("\r", " ").replace("\n", " "))
 
 
@@ -52,14 +52,15 @@ def _toast_xml(title: str, lines: list[str]) -> str:
 
 
 def notify(title: str, lines: list[str]) -> bool:
-    """Toast gönderir. Başarılıysa True. Hiçbir koşulda exception fırlatmaz."""
+    """Sends a toast. True on success. Never raises under any circumstances."""
     if platform.system() != "Windows":
         return False
     script = _SCRIPT.format(payload=_toast_xml(title, lines), aumid=AUMID)
-    # Betik -EncodedCommand ile (UTF-16LE + base64) geçilir. Komut satırından ya
-    # da stdin'den düz metin vermek, Türkçe karakterleri ve emojiyi konsolun
-    # yerel kod sayfasından (cp1254) geçirmeye çalışıp UnicodeEncodeError'a
-    # düşüyordu; base64 bu katmanı tamamen atlar ve alıntılama sorununu da çözer.
+    # The script is passed with -EncodedCommand (UTF-16LE + base64). Passing
+    # plain text on the command line or over stdin tried to push Turkish
+    # characters and emoji through the console's local code page (cp1254) and
+    # ended in a UnicodeEncodeError; base64 bypasses that layer entirely and
+    # solves the quoting problem too.
     encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
     try:
         proc = subprocess.run(

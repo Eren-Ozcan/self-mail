@@ -1,4 +1,4 @@
-"""Hesap yapılandırması ve .env okuma."""
+"""Account configuration and .env loading."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ class ConfigError(Exception):
 
 
 def load_env(path: Path = ENV_FILE) -> None:
-    """.env dosyasını os.environ'a yükler. Var olan değişkenleri ezmez."""
+    """Loads the .env file into os.environ. Does not overwrite existing variables."""
     if not path.exists():
         return
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -39,7 +39,7 @@ def load_env(path: Path = ENV_FILE) -> None:
 
 
 def resolve_secret(value: Any, *, field_name: str, account: str) -> str:
-    """'env:VAR' biçimindeki değerleri ortam değişkeninden çözer."""
+    """Resolves values of the form 'env:VAR' from the environment."""
     if not isinstance(value, str) or not value:
         raise ConfigError(f"[{account}] '{field_name}' alanı boş.")
     if value.startswith("env:"):
@@ -65,14 +65,15 @@ class Account:
 
     @property
     def secret(self) -> str:
-        """IMAP hesapları için uygulama şifresi, Graph için client_id."""
+        """The app password for IMAP accounts, the client_id for Graph."""
         key = "client_id" if self.type == "graph" else "password"
         return resolve_secret(self.raw.get(key), field_name=key, account=self.name)
 
     @property
     def token_path(self) -> Path:
-        """E-postaya göre anahtarlanır: aynı hesabın farklı klasör girdileri (ör. inbox/junk)
-        tek bir OAuth token cache'ini paylaşır, ayrı ayrı yetkilendirme istemez."""
+        """Keyed by e-mail address: different folder entries of the same account
+        (e.g. inbox/junk) share a single OAuth token cache instead of each
+        asking for authorization separately."""
         return TOKEN_DIR / f"{self.email}.json"
 
 

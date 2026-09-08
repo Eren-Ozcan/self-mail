@@ -1,4 +1,4 @@
-"""Kaynak arayüzü + ortak yardımcılar."""
+"""Source interface + shared helpers."""
 
 from __future__ import annotations
 
@@ -12,9 +12,9 @@ from ..store import Store
 _WS = re.compile(r"\s+")
 _TAG = re.compile(r"<[^>]+>")
 _DROPPED = re.compile(r"(?is)<(script|style|head)[^>]*>.*?</\1\s*>")
-# Blok sınırları önce işaretlenir, sonra tek seferde satır sonuna çevrilir:
-# açılış ve kapanış etiketi yan yana geldiğinde (</li><li>) iki ayrı satır sonu
-# üretilmesin diye. PARA bir boş satır, LINE tek satır sonu demek.
+# Block boundaries are marked first and converted to line breaks in one pass,
+# so that an opening and closing tag next to each other (</li><li>) does not
+# produce two separate breaks. PARA means a blank line, LINE a single break.
 _PARA_MARK, _LINE_MARK = "\x01", "\x00"
 _PARA_TAG = re.compile(r"(?i)</?(p|h[1-6]|blockquote|table)\b[^>]*>")
 _LINE_TAG = re.compile(r"(?i)<br\s*/?>|</?(div|tr|li|ul|ol)\b[^>]*>")
@@ -24,21 +24,21 @@ _BLANK_RUN = re.compile(r"\n{3,}")
 
 
 class SourceError(Exception):
-    """Kullanıcıya gösterilebilir kaynak hatası (kimlik, ağ, kota...)."""
+    """A source error that can be shown to the user (auth, network, quota...)."""
 
 
 class AuthExpiredError(SourceError):
-    """Yetki düştü: token'ın süresi doldu ya da uygulama şifresi geçersiz.
+    """Authorization expired: the token has expired or the app password is invalid.
 
-    Ağ/kota hatalarından ayrı tutulur çünkü çözümü bekleyip tekrar denemek
-    değil, insanın müdahale etmesidir. Digest ve bildirim bu ayrımı kullanıp
-    sorunu bir `[FAIL]` satırının içine gömmek yerine öne çıkarır — hotmail'in
-    Graph yetkisi periyodik olarak düşüyor ve fark edilmezse günlerce mail
-    çekilmeden kalınıyor."""
+    Kept separate from network/quota errors because the fix is not waiting and
+    retrying but a human intervening. The digest and the notification use that
+    distinction to surface the problem instead of burying it in a `[FAIL]`
+    line - Hotmail's Graph authorization expires periodically, and if that goes
+    unnoticed no mail is fetched for days."""
 
 
 class Source:
-    """Tüm mail kaynaklarının uyduğu sözleşme."""
+    """The contract every mail source implements."""
 
     def __init__(self, account: Account, store: Store):
         self.account = account
@@ -49,7 +49,7 @@ class Source:
         return self.account.name
 
     def check(self) -> str:
-        """Bağlantı/kimlik testi. Kısa bir durum metni döner, hata varsa SourceError."""
+        """Connection/auth test. Returns a short status string, or raises SourceError."""
         raise NotImplementedError
 
     def fetch(
@@ -60,23 +60,25 @@ class Source:
         reset: bool = False,
         with_attachments: bool = False,
     ) -> list[Message]:
-        """Son senkrondan bu yana gelen mesajları döner (artımlı).
+        """Returns the messages that arrived since the last sync (incremental).
 
-        `with_attachments=True` verilirse ekler `MAILFETCH_HOME/attachments/`
-        altına indirilir (bkz. config.ATTACHMENTS_DIR) — varsayılan kapalı,
-        çünkü mesaj başına ekstra iş/ağ çağrısı (özellikle Graph'ta) gerektirir
-        ve mevcut kullanım deseni (arama/özet) ek dosyasına ihtiyaç duymuyor."""
+        With `with_attachments=True`, attachments are downloaded under
+        `MAILFETCH_HOME/attachments/`
+        (see config.ATTACHMENTS_DIR) - off by default, because it costs an
+        extra round trip per message (especially on Graph) and the current usage
+        pattern (search/summary) does not need the attachment files."""
         raise NotImplementedError
 
     def authenticate(self) -> str:
-        """Etkileşimli yetkilendirme gerektiren kaynaklar için. Varsayılan: gereksiz."""
+        """For sources that need interactive authorization. Default: not needed."""
         return "bu hesap tipi ayrı yetkilendirme istemiyor"
 
     def fetch_body(self, source_uid: str) -> str:
-        """Tek bir mesajın tam gövdesini sunucudan çeker (düz metin olarak).
+        """Fetches the full body of a single message from the server (as plain text).
 
-        Gövde veritabanında saklanmıyor — `snippet` sütunu ilk ~300 karakteri
-        tutuyor — bu yüzden tam metin istendiğinde kaynağa geri dönülür."""
+        The body is not stored in the database - the `snippet` column keeps the
+        first ~300 characters - so the source is queried again when the full
+        text is wanted."""
         raise NotImplementedError
 
     def refresh_flags(self, days: int) -> int:
@@ -87,7 +89,7 @@ class Source:
         raise NotImplementedError
 
 
-# --- ortak metin yardımcıları ------------------------------------------
+# --- shared text helpers -----------------------------------------------
 
 
 def clean_text(value: str | None, limit: int = 300) -> str:
@@ -105,16 +107,17 @@ def html_to_text(html: str, limit: int = 300) -> str:
 
 
 def html_to_body_text(html: str) -> str:
-    """HTML gövdeyi okunabilir düz metne çevirir — uzunluk sınırı yok.
+    """Converts an HTML body to readable plain text - no length limit.
 
-    html_to_text() snippet içindir: her boşluk dizisini (satır sonları dâhil)
-    tek boşluğa indirir ve keser. Tam gövdede bunun tersi gerekir; aksi hâlde
-    uzun bir mail tek satır hâlinde okunamaz biçimde gelir. Bu yüzden blok
-    etiketleri satır sonuna çevrilir, script/style içerikleri tamamen atılır.
+    html_to_text() is for the snippet: it collapses every run of whitespace
+    (line breaks included) into a single space and truncates. A full body needs
+    the opposite; otherwise a long mail arrives as one unreadable line. So block
+    tags are turned into line breaks and script/style contents are dropped
+    entirely.
 
-    Paragraf (<p>, başlık, alıntı) boş satırla ayrılır; <br> ve satır başına bir
-    <div> üreten posta istemcileri tek satır sonu alır — hepsine boş satır
-    verilseydi bu tarz mailler baştan sona çift aralıklı çıkardı."""
+    Paragraphs (<p>, headings, quotes) are separated by a blank line; <br> and
+    the mail clients that emit one <div> per line get a single break - giving
+    all of them a blank line would render such mail double-spaced throughout."""
     import html as html_mod
 
     text = _DROPPED.sub(" ", html or "")

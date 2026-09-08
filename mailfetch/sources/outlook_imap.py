@@ -1,9 +1,9 @@
-"""Hotmail/Outlook.com — IMAP + uygulama şifresi.
+"""Hotmail/Outlook.com - IMAP + app password.
 
-Microsoft, work/school (Exchange Online) hesaplarında IMAP basic-auth'u kapattı
-ama tüketici outlook.com/hotmail.com hesaplarında (İki Aşamalı Doğrulama açıkken
-account.live.com/proofs/AppPassword'den alınan) uygulama şifresiyle IMAP hâlâ
-çalışıyor — Graph/OAuth'a gerek yok.
+Microsoft disabled IMAP basic auth for work/school (Exchange Online) accounts,
+but on consumer outlook.com/hotmail.com accounts IMAP still works with an app
+password (obtained from account.live.com/proofs/AppPassword while Two-Step
+Verification is on) - no Graph/OAuth needed.
 """
 
 from __future__ import annotations

@@ -1,9 +1,8 @@
-"""mail.db'nin tutarlı, sıkıştırılmış bir kopyasını başka bir klasöre yazar.
+"""Writes a consistent, compressed copy of mail.db into another folder.
 
-WAL modunda açık bir SQLite dosyasını doğrudan kopyalamak (`shutil.copy`)
-bozuk bir anlık görüntü üretebilir — sqlite3'ün kendi `backup()` API'si
-(`.backup`) açık bağlantıyla bile tutarlı bir kopya garanti eder, bu yüzden
-o kullanılıyor."""
+Copying an open SQLite file in WAL mode directly (`shutil.copy`) can produce a
+corrupt snapshot - sqlite3's own `backup()` API (`.backup`) guarantees a
+consistent copy even with an open connection, so that is what is used."""
 
 from __future__ import annotations
 

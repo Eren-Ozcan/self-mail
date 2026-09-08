@@ -1,8 +1,9 @@
 """Hotmail/Outlook.com — Microsoft Graph API (OAuth2, device-code flow).
 
-Microsoft kişisel hesaplarda IMAP basic-auth'u kapattığı için OAuth zorunlu.
-msal'in device-code akışı kullanılır: ilk çalıştırmada tarayıcıda kısa bir kod
-girilir, sonrası token cache'den (.tokens/<hesap>.json) sessizce yenilenir.
+OAuth is mandatory because Microsoft disabled IMAP basic auth on personal
+accounts. msal's device-code flow is used: on the first run a short code is
+entered in the browser, after which tokens are refreshed silently from the
+cache (.tokens/<account>.json).
 """
 
 from __future__ import annotations
@@ -27,10 +28,10 @@ from .base import (
 
 
 def _parse_dt(value: str) -> datetime | None:
-    """Graph'ın receivedDateTime biçimindeki ISO dizesini doğru kronolojik
-    kıyaslama için ayrıştırır — ham dizeleri karşılaştırmak, kesirli saniye
-    hassasiyeti yanıttan yanıta değiştiğinde (Graph bazen 7 haneli kesir
-    döndürür) yanlış sonuç verir."""
+    """Parses Graph's receivedDateTime ISO string for correct chronological
+    comparison - comparing the raw strings gives wrong results when the
+    fractional-second precision varies between responses (Graph sometimes
+    returns 7 fractional digits)."""
     if not value:
         return None
     try:
@@ -50,7 +51,7 @@ class GraphSource(Source):
         super().__init__(account, store)
         self._app: msal.PublicClientApplication | None = None
 
-    # --- kimlik doğrulama ------------------------------------------------
+    # --- authentication --------------------------------------------------
 
     def _cache(self) -> msal.SerializableTokenCache:
         cache = msal.SerializableTokenCache()
@@ -75,14 +76,14 @@ class GraphSource(Source):
         return app, cache
 
     def authenticate(self) -> str:
-        """Etkileşimli device-code girişi. Bir kere çalıştırılır, sonrası cache'den yenilenir."""
+        """Interactive device-code sign-in. Run once; after that tokens refresh from the cache."""
         app, cache = self._app_instance()
         flow = app.initiate_device_flow(scopes=SCOPES)
         if "user_code" not in flow:
             raise SourceError(f"Device-code akışı başlatılamadı: {flow}")
-        # flush zorunlu: stdout bir TTY'ye bağlı değilken (pipe, log dosyası,
-        # zamanlanmış görev) blok tamponlanır ve device kodu, akış zaten
-        # beklemeye geçtiği hâlde ekrana hiç düşmez.
+        # flush is required: when stdout is not attached to a TTY (a pipe, a log
+        # file, a scheduled task) it is block buffered, and the device code never
+        # reaches the screen even though the flow is already waiting for it.
         print(flow["message"], flush=True)  # kullanıcıya kod ve URL gösterir
         result = app.acquire_token_by_device_flow(flow)
         self._save_cache(cache)
@@ -130,7 +131,7 @@ class GraphSource(Source):
         data = r.json()
         return f"bağlantı OK — '{data.get('displayName')}' içinde {data.get('totalItemCount')} mesaj"
 
-    # --- çekme ------------------------------------------------------------
+    # --- fetching ----------------------------------------------------------
 
     def fetch(
         self,
@@ -178,7 +179,7 @@ class GraphSource(Source):
 
         while url:
             r = requests.get(url, headers=headers, params=params, timeout=30)
-            params = None  # sonraki sayfalar @odata.nextLink içinde zaten kodlu
+            params = None  # later pages are already encoded in @odata.nextLink
             if r.status_code == 401:
                 raise AuthExpiredError(
                 f"Token reddedildi/süresi doldu. "

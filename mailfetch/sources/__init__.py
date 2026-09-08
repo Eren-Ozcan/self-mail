@@ -1,4 +1,4 @@
-"""Mail kaynakları: Gmail (IMAP), Outlook/Hotmail (IMAP) ve Microsoft Graph."""
+"""Mail sources: Gmail (IMAP), Outlook/Hotmail (IMAP) and Microsoft Graph."""
 
 from __future__ import annotations
 

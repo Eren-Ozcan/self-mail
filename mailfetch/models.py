@@ -1,4 +1,4 @@
-"""Kaynaktan bağımsız ortak mesaj modeli."""
+"""Source-agnostic common message model."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 @dataclass
 class Message:
     account: str
-    message_id: str  # RFC 5322 Message-ID (dedupe anahtarı)
+    message_id: str  # RFC 5322 Message-ID (dedupe key)
     source_uid: str  # IMAP UID / Graph id
     date_utc: str  # ISO 8601, UTC
     from_name: str = ""

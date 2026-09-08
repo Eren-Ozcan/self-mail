@@ -1,4 +1,4 @@
-"""Yerel veritabanındaki mesajları mbox formatına dışa aktarır."""
+"""Exports messages from the local database to mbox format."""
 
 from __future__ import annotations
 
@@ -11,16 +11,17 @@ from typing import Iterable
 
 
 def _row_body(row: sqlite3.Row) -> str:
-    """`body` sütunu henüz yoksa (eski şema) ya da o mesaj için boşsa,
-    elde olan en iyi metne düşer: snippet, o da yoksa boş."""
+    """Falls back to the best text available when the `body` column does not
+    exist yet (older schema) or is empty for that message: the snippet, or an
+    empty string."""
     if "body" in row.keys() and row["body"]:
         return row["body"]
     return row["snippet"] or ""
 
 
 def write_mbox(rows: Iterable[sqlite3.Row], path: Path) -> int:
-    """Satırları `path`'teki mbox dosyasına yazar (yoksa oluşturur). Dönen
-    değer yazılan mesaj sayısı."""
+    """Writes the rows to the mbox file at `path` (creating it if needed).
+    Returns the number of messages written."""
     path.parent.mkdir(parents=True, exist_ok=True)
     box = mailbox.mbox(str(path))
     box.lock()

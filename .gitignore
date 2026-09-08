@@ -31,3 +31,6 @@ attachments/
 
 # dışa aktarılan mbox dosyaları — mail içeriği, commit edilmez
 exports/
+
+# Working artifact, not documentation — kept locally only
+FIX_PROMPT.md

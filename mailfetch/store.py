@@ -258,7 +258,7 @@ class Store:
         since: str | None = None,
         include_deleted: bool = False,
         dedup: bool = False,
-        limit: int = 50,
+        limit: int | None = 50,
     ) -> list[sqlite3.Row]:
         # Free-text search (`text`) goes through the FTS5 index (covers subject +
         # full body + sender, not just the ~300-char snippet); every other filter
@@ -303,7 +303,7 @@ class Store:
                 ")"
             )
         sql.append("ORDER BY date_utc DESC LIMIT ?")
-        params.append(limit)
+        params.append(-1 if limit is None else limit)
         return self.conn.execute(" ".join(sql), params).fetchall()
 
     def get_message(self, message_id: int) -> sqlite3.Row | None:

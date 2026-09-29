@@ -445,7 +445,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Aynı mail birden fazla hesaba düşmüşse (CC/forward) sadece en son çekileni göster",
     )
     p_list.add_argument("--json", action="store_true", help="JSON çıktısı (boru hattına vermek için)")
-    p_list.add_argument("--limit", type=int, default=30)
+    p_list.add_argument("--limit", type=int, default=None, help="En fazla kaç mesaj (varsayılan: tümü)")
     p_list.set_defaults(func=cmd_list)
 
     p_search = sub.add_parser("search", help="Konu/gövde/gönderende metin arar")
@@ -458,7 +458,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Sunucudan silinmiş/taşınmış (tazeleme geçişinde kaybolmuş) mailleri de göster",
     )
     p_search.add_argument("--json", action="store_true", help="JSON çıktısı (boru hattına vermek için)")
-    p_search.add_argument("--limit", type=int, default=30)
+    p_search.add_argument("--limit", type=int, default=None, help="En fazla kaç mesaj (varsayılan: tümü)")
     p_search.set_defaults(func=cmd_search)
 
     p_body = sub.add_parser(

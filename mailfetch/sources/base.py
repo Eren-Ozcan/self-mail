@@ -81,6 +81,12 @@ class Source:
         text is wanted."""
         raise NotImplementedError
 
+    def mark_read(self, source_uids: list[str]) -> int:
+        """Marks the given messages as read on the server. Returns how many were
+        sent. Writes to the mailbox, so it needs write access (Gmail: normal
+        IMAP login; Graph: the Mail.ReadWrite scope)."""
+        raise NotImplementedError
+
     def refresh_flags(self, days: int) -> int:
         """Refreshes is_read for messages received in the last `days` days and
         tombstones any locally-stored message in that window no longer present

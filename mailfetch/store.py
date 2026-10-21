@@ -306,6 +306,17 @@ class Store:
         params.append(-1 if limit is None else limit)
         return self.conn.execute(" ".join(sql), params).fetchall()
 
+    def mark_read_local(self, account: str, source_uids: list[str]) -> None:
+        """Sets is_read=1 locally for messages just marked read on the server."""
+        cur = self.conn.cursor()
+        for uid in source_uids:
+            cur.execute(
+                "UPDATE messages SET is_read = 1 "
+                "WHERE account = ? AND source_uid = ? AND deleted_at IS NULL",
+                (account, uid),
+            )
+        self.conn.commit()
+
     def get_message(self, message_id: int) -> sqlite3.Row | None:
         """Fetches a single message by row id. Deleted (tombstone) rows are
         returned too - the body may still be on the server, so the decision is

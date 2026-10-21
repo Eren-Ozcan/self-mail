@@ -200,6 +200,21 @@ class GmailIMAPSource(Source):
         finally:
             self._logout(conn)
 
+    def mark_read(self, source_uids: list[str]) -> int:
+        conn = self._connect()
+        try:
+            typ, _ = conn.select(_quote(self.account.folder))  # read-write
+            if typ != "OK":
+                raise SourceError(f"Klasör açılamadı: '{self.account.folder}'")
+            for i in range(0, len(source_uids), BATCH):
+                chunk = ",".join(source_uids[i : i + BATCH])
+                typ, data = conn.uid("store", chunk, "+FLAGS.SILENT", r"(\Seen)")
+                if typ != "OK":
+                    raise SourceError(f"IMAP store başarısız: {data}")
+            return len(source_uids)
+        finally:
+            self._logout(conn)
+
     def refresh_flags(self, days: int) -> int:
         conn = self._connect()
         try:

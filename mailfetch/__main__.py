@@ -375,6 +375,39 @@ def cmd_export(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_mark_read(args: argparse.Namespace) -> int:
+    try:
+        accounts = select_accounts(args.account)
+    except ConfigError as exc:
+        _print_err(str(exc))
+        return 1
+
+    skip = set(args.exclude or [])
+    ok_all = True
+    with Store(DEFAULT_DB) as store:
+        for acc in accounts:
+            rows = store.query(accounts=[acc.name], unread_only=True, limit=None)
+            rows = [r for r in rows if r["id"] not in skip and r["source_uid"]]
+            if not rows:
+                continue
+            uids = [r["source_uid"] for r in rows]
+            if args.dry_run:
+                print(f"[DRY]  {acc.name:<16} {len(uids)} mesaj işaretlenecekti")
+                continue
+            source = build_source(acc, store)
+            try:
+                source.mark_read(uids)
+                store.mark_read_local(acc.name, uids)
+                print(f"[OK]   {acc.name:<16} {len(uids)} mesaj okundu işaretlendi")
+            except (SourceError, ConfigError) as exc:
+                ok_all = False
+                print(f"[FAIL] {acc.name:<16} {exc}")
+            except Exception as exc:
+                ok_all = False
+                print(f"[FAIL] {acc.name:<16} beklenmeyen hata: {exc}")
+    return 0 if ok_all else 1
+
+
 def cmd_purge(args: argparse.Namespace) -> int:
     with Store(DEFAULT_DB) as store:
         removed = store.delete_account(args.account)
@@ -487,6 +520,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--limit", type=int, default=1_000_000, help="En fazla kaç mesaj (varsayılan: tümü)"
     )
     p_export.set_defaults(func=cmd_export)
+
+    p_mark = sub.add_parser(
+        "mark-read",
+        help="Okunmamış mesajları sunucuda okundu işaretler (Graph için Mail.ReadWrite gerekir)",
+    )
+    p_mark.add_argument("--account", nargs="*", help="Sadece belirtilen hesap(lar)")
+    p_mark.add_argument(
+        "--exclude", nargs="*", type=int, help="Bu # numaralı mesajlara dokunma"
+    )
+    p_mark.add_argument("--dry-run", action="store_true", help="Sadece sayıları göster")
+    p_mark.set_defaults(func=cmd_mark_read)
 
     p_purge = sub.add_parser(
         "purge", help="Bir hesabın tüm yerel mesajlarını kalıcı olarak siler (geri alınamaz)"

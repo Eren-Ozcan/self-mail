@@ -52,7 +52,7 @@ settings** → **Forwarding and POP/IMAP** tab → IMAP access: Enabled.
 3. Left menu → **Authentication** → **Advanced settings** → **Allow public
    client flows** → **Yes** → Save.
 4. Left menu → **API permissions** → **Add a permission** → **Microsoft Graph**
-   → **Delegated permissions** → add `Mail.Read` (`offline_access` and
+   → **Delegated permissions** → add `Mail.ReadWrite` (`offline_access` and
    `User.Read` are there by default and can stay).
 
 Then a one-off browser authorization:

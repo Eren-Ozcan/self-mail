@@ -43,6 +43,10 @@ def _parse_dt(value: str) -> datetime | None:
 GRAPH_ROOT = "https://graph.microsoft.com/v1.0"
 AUTHORITY = "https://login.microsoftonline.com/consumers"
 SCOPES = ["Mail.Read"]
+# Marking mail as read needs write access; ReadWrite also covers everything
+# SCOPES does, so `auth` requests it and fetching keeps working on the same token.
+WRITE_SCOPES = ["Mail.ReadWrite"]
+BATCH_SIZE = 20  # Graph $batch limit
 PAGE_SIZE = 50
 
 
@@ -78,7 +82,7 @@ class GraphSource(Source):
     def authenticate(self) -> str:
         """Interactive device-code sign-in. Run once; after that tokens refresh from the cache."""
         app, cache = self._app_instance()
-        flow = app.initiate_device_flow(scopes=SCOPES)
+        flow = app.initiate_device_flow(scopes=WRITE_SCOPES)
         if "user_code" not in flow:
             raise SourceError(f"Device-code akışı başlatılamadı: {flow}")
         # flush is required: when stdout is not attached to a TTY (a pipe, a log
@@ -93,7 +97,7 @@ class GraphSource(Source):
             )
         return "yetkilendirme tamamlandı, token önbelleğe alındı"
 
-    def _access_token(self) -> str:
+    def _access_token(self, scopes: list[str] = SCOPES) -> str:
         app, cache = self._app_instance()
         accounts = app.get_accounts()
         result = None
@@ -101,7 +105,7 @@ class GraphSource(Source):
             # ..._with_error surfaces *why* the silent refresh failed (expired
             # refresh token vs. revoked consent vs. network); the plain
             # acquire_token_silent collapses all of those to None.
-            result = app.acquire_token_silent_with_error(SCOPES, account=accounts[0])
+            result = app.acquire_token_silent_with_error(scopes, account=accounts[0])
         self._save_cache(cache)
         if not result or "access_token" not in result:
             if not accounts:
@@ -261,6 +265,46 @@ class GraphSource(Source):
             raise SourceError(f"Graph gövde çağrısı başarısız ({r.status_code}): {r.text[:200]}")
 
         return extract_graph_body(r.json().get("body"))
+
+    def mark_read(self, source_uids: list[str]) -> int:
+        token = self._access_token(WRITE_SCOPES)
+        headers = {"Authorization": f"Bearer {token}"}
+        done = 0
+        for i in range(0, len(source_uids), BATCH_SIZE):
+            chunk = source_uids[i : i + BATCH_SIZE]
+            body = {
+                "requests": [
+                    {
+                        "id": str(n),
+                        "method": "PATCH",
+                        "url": f"/me/messages/{uid}",
+                        "headers": {"Content-Type": "application/json"},
+                        "body": {"isRead": True},
+                    }
+                    for n, uid in enumerate(chunk)
+                ]
+            }
+            r = requests.post(f"{GRAPH_ROOT}/$batch", headers=headers, json=body, timeout=60)
+            if r.status_code == 401:
+                raise AuthExpiredError(
+                    f"Token reddedildi/süresi doldu. "
+                    f"Yeniden yetkilendir: `python -m mailfetch auth {self.name}`"
+                )
+            if r.status_code != 200:
+                raise SourceError(f"Graph $batch başarısız ({r.status_code}): {r.text[:200]}")
+            for resp in r.json().get("responses", []):
+                status = resp.get("status")
+                if status == 403:
+                    raise AuthExpiredError(
+                        "Okundu işaretleme için Mail.ReadWrite yetkisi yok. "
+                        f"Yeniden yetkilendir: `python -m mailfetch auth {self.name}`"
+                    )
+                if status == 404:
+                    continue  # moved/deleted on the server since the last sync
+                if status != 200:
+                    raise SourceError(f"Graph okundu işaretleme başarısız ({status}): {resp}")
+                done += 1
+        return done
 
     def refresh_flags(self, days: int) -> int:
         token = self._access_token()
